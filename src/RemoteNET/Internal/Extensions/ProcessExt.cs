@@ -213,6 +213,8 @@ namespace RemoteNET.Internal.Extensions
 
             switch (hostPolicyVersionInfo?.ProductMajorPart)
             {
+                case 10:
+                    return "net10.0-windows";
                 case 9:
                     return "net9.0-windows";
                 case 8:
