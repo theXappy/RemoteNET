@@ -1,0 +1,33 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Native AOT proof-of-concept target for the "runtime type forging" experiment.
+    See README.md in this folder for the full write-up and how to run it.
+
+    Build / run (on Windows, from a Developer command prompt):
+        dotnet publish -r win-x64 -c Release
+        bin\Release\net8.0\win-x64\publish\AotTypeForge.Poc.exe
+
+    Native AOT has no JIT, so virtual dispatch is a pure vtable read. That is
+    exactly what lets this PoC forge a MethodTable and have AOT-compiled code
+    call back into a redirected slot.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+
+    <!-- Core switch: compile with ILC to a standalone native binary, no runtime installed. -->
+    <PublishAot>true</PublishAot>
+
+    <!-- The forge pokes at raw MethodTable memory. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+    <!-- Keep the sentinel method shapes intact; don't let the trimmer be clever. -->
+    <IlcTrimMetadata>false</IlcTrimMetadata>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+</Project>
