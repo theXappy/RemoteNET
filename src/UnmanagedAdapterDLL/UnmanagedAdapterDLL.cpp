@@ -26,20 +26,16 @@ void DebugOut(wchar_t* fmt, ...)
 
 enum FrameworkType ParseFrameworkType(const std::wstring& framework)
 {
-	if (icase_cmp(framework, L"netcoreapp3.0")
-		|| icase_cmp(framework, L"netcoreapp3.1")
-		|| icase_cmp(framework, L"net5.0-windows")
-		|| icase_cmp(framework, L"net6.0-windows")
-		|| icase_cmp(framework, L"net7.0-windows")
-		|| icase_cmp(framework, L"net8.0-windows")
-		|| icase_cmp(framework, L"net9.0-windows")
-		|| icase_cmp(framework, L"native")
-		)
+	// .NET Framework is reported as "net4..." (e.g. "net451"). Everything else RemoteNET sends us
+	// ("netcoreapp3.x", "net5.0-windows" ... "net10.0-windows" and newer, "native") is hosted
+	// through the .NET Core runtime. This used to be a fixed list that stopped at net9.0, which made
+	// .NET 10 targets fall through to the .NET Framework hosting path.
+	if (framework.size() >= 4 && _wcsnicmp(framework.c_str(), L"net4", 4) == 0)
 	{
-		return FrameworkType::NET_CORE;
+		return FrameworkType::NET_FRAMEWORK;
 	}
 
-	return FrameworkType::NET_FRAMEWORK;
+	return FrameworkType::NET_CORE;
 }
 
 bool ShouldOpenDebugConosle() {

@@ -84,14 +84,23 @@ public class InjectionToolKit
         }
     }
 
+    /// <summary>
+    /// True for "net6.0-windows", "net7.0-windows", ... "net10.0-windows" and anything newer.
+    /// (Previously a hard-coded list that stopped at .NET 9, so .NET 10 targets got the .NET Core 3.x diver.)
+    /// </summary>
+    internal static bool IsNet6OrUp(string targetDotNetVer)
+    {
+        if (string.IsNullOrEmpty(targetDotNetVer) || !targetDotNetVer.StartsWith("net") || !targetDotNetVer.EndsWith(".0-windows"))
+            return false;
+        string major = targetDotNetVer.Substring("net".Length, targetDotNetVer.Length - "net".Length - ".0-windows".Length);
+        return int.TryParse(major, out int majorVersion) && majorVersion >= 6;
+    }
+
     private void GetScubaDiver(bool is64Bit, string targetDotNetVer)
     {
         bool isNetCore = targetDotNetVer != "net451";
         bool isNet5 = targetDotNetVer == "net5.0-windows";
-        bool isNet6orUp = targetDotNetVer == "net6.0-windows" ||
-                          targetDotNetVer == "net7.0-windows" ||
-                          targetDotNetVer == "net8.0-windows" ||
-                          targetDotNetVer == "net9.0-windows";
+        bool isNet6orUp = IsNet6OrUp(targetDotNetVer);
         bool isNative = targetDotNetVer == "native";
 
 
