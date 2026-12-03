@@ -164,7 +164,7 @@ namespace RemoteNET.RegressionTests
         {
             List<long> points = RealCandidates("Shop::Customer")
                 .Select(c => _app.GetRemoteObject(c).Dynamify())
-                .Select(d => Convert.ToInt64((object)d.GetLoyaltyPoints()))
+                .Select(d => ReturnedInt32((object)d.GetLoyaltyPoints()))
                 .OrderBy(p => p)
                 .ToList();
 
@@ -174,6 +174,17 @@ namespace RemoteNET.RegressionTests
         //
         // Helpers
         //
+
+        /// <summary>
+        /// Native calls return the raw RAX/EAX value (as nuint). For a C++ <c>int</c> return only the low
+        /// 32 bits are defined, so that's all we look at.
+        /// </summary>
+        private static long ReturnedInt32(object value) => value switch
+        {
+            nuint raw => unchecked((int)(uint)(ulong)raw),
+            nint raw => unchecked((int)(long)raw),
+            _ => Convert.ToInt64(value),
+        };
 
         private IReadOnlyCollection<ulong> RealAddresses(string typeName) =>
             _realObjects.TryGetValue(typeName, out var set) ? set : new HashSet<ulong>();
