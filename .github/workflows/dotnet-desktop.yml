@@ -34,6 +34,8 @@ jobs:
       uses: actions/setup-dotnet@v4
       with:
         dotnet-version: |
+          10.0.x
+          8.0.x
           7.0.x
           6.0.x
           5.0.x
@@ -69,3 +71,43 @@ jobs:
         msbuild $env:Solution_Name -target:RemoteNET:rebuild /p:Configuration=$env:Configuration /property:Platform=Mixed
       env:
         Configuration: ${{ matrix.configuration }}
+
+    # Regression targets: real apps RemoteNET gets injected into during the tests below.
+    - name: Build regression targets
+      run: |
+        cd src
+        dotnet build Tests\RegressionTargets\NetFrameworkShop\NetFrameworkShop.csproj -c $env:Configuration
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        dotnet build Tests\RegressionTargets\Net10Shop\Net10Shop.csproj -c $env:Configuration
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        msbuild Tests\RegressionTargets\MsvcShop\MsvcShop.vcxproj /p:Configuration=$env:Configuration /p:Platform=x64
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      env:
+        Configuration: ${{ matrix.configuration }}
+
+    # Reuses the RemoteNET binaries from the Build step instead of rebuilding them.
+    - name: Build regression tests
+      run: |
+        cd src
+        msbuild Tests\RemoteNET.RegressionTests\RemoteNET.RegressionTests.csproj /restore /p:Configuration=$env:Configuration /p:BuildProjectReferences=false
+      env:
+        Configuration: ${{ matrix.configuration }}
+
+    # Launches each target in turn, injects RemoteNET and checks injection, type listing and heap queries.
+    - name: Run regression tests
+      timeout-minutes: 30
+      run: |
+        cd src
+        dotnet test Tests\RemoteNET.RegressionTests\RemoteNET.RegressionTests.csproj -c $env:Configuration --no-build `
+          --logger "console;verbosity=detailed" --logger "trx;LogFileName=regression-$env:Configuration.trx" `
+          --results-directory TestResults --blame-hang-timeout 10m
+      env:
+        Configuration: ${{ matrix.configuration }}
+
+    - name: Upload regression test results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: regression-test-results-${{ matrix.configuration }}
+        path: src/TestResults
+        if-no-files-found: ignore
