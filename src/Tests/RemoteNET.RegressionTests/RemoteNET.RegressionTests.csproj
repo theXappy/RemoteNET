@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    End-to-end regression tests: launch real target apps (.NET Framework, .NET 10, MSVC C++),
+    inject RemoteNET into each one in turn and check what it sees.
+
+    The targets are built separately (see src/Tests/RegressionTargets) into
+    src/dist/RegressionTargets/<Configuration>/. Override with REMOTENET_REGRESSION_TARGETS_DIR.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="RegressionTargetsDir" Value="$(RepoSrcRoot)dist\RegressionTargets\$(Configuration)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="NUnit" Version="4.4.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="6.0.0" />
+    <PackageReference Include="NUnit.Analyzers" Version="4.11.2">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\RemoteNET\RemoteNET.csproj" />
+  </ItemGroup>
+
+</Project>
