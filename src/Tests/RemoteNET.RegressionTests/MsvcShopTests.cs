@@ -127,8 +127,6 @@ namespace RemoteNET.RegressionTests
         [TestCase("Shop::DigitalProduct")]
         [TestCase("Shop::Billing::Invoice")]
         [TestCase("Shop::Inventory")]
-        [Ignore("Known issue: the native heap scan reports one phantom hit per type, outside the target's heap " +
-                "(see commit 68483a9 \"Reduce vftable leak (not gone)\"). Remove this attribute once the leak is fixed.")]
         public void ReportsNoPhantomInstances(string typeName)
         {
             List<CandidateObject> candidates = _app.QueryInstances($"{ModuleFilter}!{typeName}").ToList();
