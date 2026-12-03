@@ -8,7 +8,9 @@
 // them, update MsvcShopTests.cs in the test project too.
 
 #include <windows.h>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -157,6 +159,15 @@ int main(int argc, char** argv)
     for (Shop::Entity* e : g_entities)
         printf("%s\n", e->Describe().c_str());
     printf("Inventory count: %zu\n", g_inventory->Count());
+
+    // Ground truth for the tests: the exact address and dynamic type of every object we created.
+    // Format: OBJ <namespace::type> 0x<address>
+    for (Shop::Entity* e : g_entities)
+    {
+        const char* ns = (strcmp(e->Kind(), "Invoice") == 0) ? "Shop::Billing::" : "Shop::";
+        printf("OBJ %s%s 0x%llX\n", ns, e->Kind(), (unsigned long long)(uintptr_t)e);
+    }
+    printf("OBJ Shop::Inventory 0x%llX\n", (unsigned long long)(uintptr_t)g_inventory);
     printf("PID: %lu\n", GetCurrentProcessId());
     printf("REMOTENET_TARGET_READY\n");
     fflush(stdout);

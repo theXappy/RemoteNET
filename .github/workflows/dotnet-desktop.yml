@@ -11,6 +11,8 @@ jobs:
   build:
 
     strategy:
+      # Let Debug and Release both finish, so one failing doesn't hide the other's results.
+      fail-fast: false
       matrix:
         configuration: [Debug, Release]
 
