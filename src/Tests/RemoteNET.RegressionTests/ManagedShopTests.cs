@@ -23,7 +23,7 @@ namespace RemoteNET.RegressionTests
             _target = TargetProcess.Launch(TargetName);
             try
             {
-                RemoteApp app = RemoteAppFactory.Connect(_target.Process, RuntimeType.Managed);
+                RemoteApp app = Connector.Connect(_target.Process, RuntimeType.Managed);
                 Assert.That(app, Is.InstanceOf<ManagedRemoteApp>(), "Connect should return a managed remote app");
                 _app = (ManagedRemoteApp)app;
             }
@@ -65,7 +65,7 @@ namespace RemoteNET.RegressionTests
             // A second client connecting to an already injected process must not re-inject.
             // Deliberately NOT disposed: the diver tracks clients by PID, and both connections share ours,
             // so disposing this one would kill the diver for the rest of the fixture.
-            RemoteApp second = RemoteAppFactory.Connect(_target.Process, RuntimeType.Managed);
+            RemoteApp second = Connector.Connect(_target.Process, RuntimeType.Managed);
             Assert.That(second.Communicator.CheckAliveness(), Is.True);
             Assert.That(_app.Communicator.CheckAliveness(), Is.True, "The first client must survive a second one connecting");
         }

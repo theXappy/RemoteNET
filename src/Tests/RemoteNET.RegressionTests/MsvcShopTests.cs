@@ -25,7 +25,7 @@ namespace RemoteNET.RegressionTests
             _target = TargetProcess.Launch(TargetName);
             try
             {
-                RemoteApp app = RemoteAppFactory.Connect(_target.Process, RuntimeType.Unmanaged);
+                RemoteApp app = Connector.Connect(_target.Process, RuntimeType.Unmanaged);
                 Assert.That(app, Is.InstanceOf<UnmanagedRemoteApp>(), "Connect should return an unmanaged remote app");
                 _app = (UnmanagedRemoteApp)app;
 
