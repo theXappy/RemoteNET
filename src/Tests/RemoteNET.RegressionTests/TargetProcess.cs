@@ -85,6 +85,10 @@ namespace RemoteNET.RegressionTests
 
         public string OutputSoFar => string.Join(Environment.NewLine, _output);
 
+        /// <summary>Lines the target wrote to STDOUT (everything before the ready marker is guaranteed to be here).</summary>
+        public IReadOnlyList<string> StdoutLines =>
+            _output.Where(l => l.StartsWith("[out] ")).Select(l => l.Substring("[out] ".Length)).ToList();
+
         private void OnLine(string stream, string? line)
         {
             if (line == null)
