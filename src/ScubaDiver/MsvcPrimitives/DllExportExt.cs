@@ -113,7 +113,24 @@ public static class DllExportExt
         {
             // Not a function - assuming it's a field
             output = new UndecoratedExportedField((nuint)input.Address, undecoratedName, undecoratedFullName, input, module);
+            // The field keeps the address XOR-masked. Wipe the raw copy in the DllExport too: exported
+            // vftables (any exported C++ class) otherwise leave their raw address in our heap, and the
+            // instance scan reports each one as a phantom instance of that class.
+            ScrubAddress(input);
             return true;
         }
+    }
+
+    private static readonly System.Reflection.FieldInfo[] _addressFields =
+        typeof(DllExport).GetFields(System.Reflection.BindingFlags.Instance |
+                                    System.Reflection.BindingFlags.Public |
+                                    System.Reflection.BindingFlags.NonPublic)
+            .Where(f => f.FieldType == typeof(long) && f.Name.IndexOf("Address", StringComparison.OrdinalIgnoreCase) >= 0)
+            .ToArray();
+
+    private static void ScrubAddress(DllExport export)
+    {
+        foreach (System.Reflection.FieldInfo field in _addressFields)
+            field.SetValue(export, 0L);
     }
 }

@@ -100,7 +100,7 @@ jobs:
       timeout-minutes: 30
       run: |
         cd src
-        dotnet test Tests\RemoteNET.RegressionTests\RemoteNET.RegressionTests.csproj -c $env:Configuration --no-build --filter "TestCategory=LeakDebug" `
+        dotnet test Tests\RemoteNET.RegressionTests\RemoteNET.RegressionTests.csproj -c $env:Configuration --no-build --filter "TestCategory=LeakDebug|TestCategory=Msvc" `
           --logger "console;verbosity=detailed" --logger "trx;LogFileName=regression-$env:Configuration.trx" `
           --results-directory TestResults --blame-hang-timeout 10m
       env:
