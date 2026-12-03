@@ -2,7 +2,7 @@ name: .NET Core Desktop
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "claude/debug-*" ]  # DEBUG BRANCH ONLY
   pull_request:
     branches: [ "main" ]
 
@@ -14,7 +14,7 @@ jobs:
       # Let Debug and Release both finish, so one failing doesn't hide the other's results.
       fail-fast: false
       matrix:
-        configuration: [Debug, Release]
+        configuration: [Release]  # DEBUG BRANCH ONLY
 
     runs-on: windows-latest
 
@@ -100,7 +100,7 @@ jobs:
       timeout-minutes: 30
       run: |
         cd src
-        dotnet test Tests\RemoteNET.RegressionTests\RemoteNET.RegressionTests.csproj -c $env:Configuration --no-build `
+        dotnet test Tests\RemoteNET.RegressionTests\RemoteNET.RegressionTests.csproj -c $env:Configuration --no-build --filter "TestCategory=LeakDebug" `
           --logger "console;verbosity=detailed" --logger "trx;LogFileName=regression-$env:Configuration.trx" `
           --results-directory TestResults --blame-hang-timeout 10m
       env:
