@@ -29,6 +29,7 @@ public static class RnetRequestsListenerFactory
 public class RnetReverseRequestsListener : IRequestsListener
 {
     private readonly ManualResetEvent _bootstrapStayAlive = new(true);
+    private readonly object _writeLock = new();
     private int _port;
     private TcpClient _bootstrapClient;
     private Task _bootstrapTask = null;
@@ -91,7 +92,10 @@ public class RnetReverseRequestsListener : IRequestsListener
                     headers["requestId"] = requestId;
 
                 var resp = HttpResponseSummary.FromJson(HttpStatusCode.OK, body, headers);
-                SimpleHttpProtocolParser.WriteResponse(networkStream, resp);
+                // Requests are handled concurrently but share one socket. Serialize writes,
+                // otherwise concurrent responses interleave and corrupt the stream.
+                lock (_writeLock)
+                    SimpleHttpProtocolParser.WriteResponse(networkStream, resp);
             }
 
             ScubaDiverMessage req =
@@ -170,6 +174,8 @@ public class RnetRequestsListener : IRequestsListener
 
     private void HandleTcpClient(TcpClient client)
     {
+        // Requests from one client are handled concurrently but share one socket: serialize writes.
+        object writeLock = new object();
         while (_stayAlive.WaitOne(TimeSpan.FromMilliseconds(100)) && client.Connected)
         {
             var request = SimpleHttpProtocolParser.ReadRequest(client.GetStream(), CancellationToken.None);
@@ -187,7 +193,8 @@ public class RnetRequestsListener : IRequestsListener
                     headers["requestId"] = requestId;
 
                 var resp = HttpResponseSummary.FromJson(HttpStatusCode.OK, body, headers);
-                SimpleHttpProtocolParser.WriteResponse(client.GetStream(), resp);
+                lock (writeLock)
+                    SimpleHttpProtocolParser.WriteResponse(client.GetStream(), resp);
             }
 
             ScubaDiverMessage req =
