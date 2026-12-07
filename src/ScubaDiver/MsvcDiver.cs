@@ -736,7 +736,15 @@ namespace ScubaDiver
                 else
                 {
                     nuint nuintParam = 0;
-                    if (decodedParam != null)
+                    if (decodedParam is UIntPtr uptr)
+                    {
+                        nuintParam = (nuint)uptr;
+                    }
+                    else if (decodedParam is IntPtr iptr)
+                    {
+                        nuintParam = (nuint)(long)iptr;
+                    }
+                    else if (decodedParam != null)
                     {
                         try
                         {
