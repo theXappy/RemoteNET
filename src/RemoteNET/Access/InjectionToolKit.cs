@@ -147,7 +147,6 @@ public class InjectionToolKit
                 );
             }
 
-            Debugger.Launch();
             throw new Exception($"Expected exactly 1 ScubaDiver dll to match '{targetDiver}' but found: " +
                                 matches.Count() + "\n" +
                                 "Results: \n" +

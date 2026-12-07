@@ -886,7 +886,6 @@ namespace ScubaDiver
                     }
             }
 
-            Debugger.Launch();
             throw new NotImplementedException(
                 $"Don't know how to parse this parameter into an object of type `{param.Type}`");
         }

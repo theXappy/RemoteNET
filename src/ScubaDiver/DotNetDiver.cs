@@ -179,8 +179,6 @@ namespace ScubaDiver
                 {
                     Console.WriteLine("Exception while trying to find CLR runtime");
                     Console.WriteLine(ex);
-                    Debugger.Launch();
-                    Debugger.Break();
                 }
             }
         }
@@ -203,7 +201,6 @@ namespace ScubaDiver
                     break;
             }
 
-            Debugger.Launch();
             throw new NotImplementedException(
                 $"Don't know how to parse this parameter into an object of type `{param.Type}`");
         }
@@ -1019,10 +1016,9 @@ namespace ScubaDiver
                 HarmonyWrapper.Instance.AllowFrameworkThreadToTrigger(Thread.CurrentThread.ManagedThreadId);
                 createdObject = Activator.CreateInstance(t, paramsArray);
             }
-            catch
+            catch (Exception ex)
             {
-                Debugger.Launch();
-                return QuickError("Activator.CreateInstance threw an exception");
+                return QuickError("Activator.CreateInstance threw an exception: " + ex.Message);
             }
             finally
             {
@@ -1282,7 +1278,6 @@ namespace ScubaDiver
                 var fieldInfo = dumpedObjType.GetFieldRecursive(request.FieldName);
                 if (fieldInfo == null)
                 {
-                    Debugger.Launch();
                     Logger.Debug($"[DotNetDiver] Failed to Resolved field :/");
                     return QuickError("Couldn't find field in type.");
                 }
@@ -1400,7 +1395,6 @@ namespace ScubaDiver
             var fieldInfo = dumpedObjType.GetFieldRecursive(request.FieldName);
             if (fieldInfo == null)
             {
-                Debugger.Launch();
                 Logger.Debug($"[DotNetDiver] Failed to Resolved field :/");
                 return QuickError("Couldn't find field in type.");
             }
