@@ -28,8 +28,6 @@ public static class RnetRequestsListenerFactory
 
 public class RnetReverseRequestsListener : IRequestsListener
 {
-    private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(1);
-
     private readonly ManualResetEvent _bootstrapStayAlive = new(true);
     private readonly object _writeLock = new();
     private int _port;
@@ -46,83 +44,42 @@ public class RnetReverseRequestsListener : IRequestsListener
     public void Start()
     {
         _bootstrapStayAlive.Set();
-        // The first connection attempt is made synchronously so callers still get an exception
-        // if the Lifeboat isn't there at all. Later disconnections are handled by reconnecting.
-        _bootstrapClient = Connect();
-        _bootstrapTask = Task.Run(BootstrapLoop);
+        _bootstrapClient = new TcpClient();
+        var ipe = new IPEndPoint(IPAddress.Parse("127.0.0.1"), _port);
+        _bootstrapClient.Connect(ipe);
+        _bootstrapTask = Task.Run(BootstrapDispatcher);
     }
 
     public void Stop()
     {
+        _bootstrapClient.Close();
         _bootstrapStayAlive.Reset();
-        try { _bootstrapClient?.Close(); } catch { }
     }
 
-    private bool StayAlive => _bootstrapStayAlive.WaitOne(0);
-
-    private TcpClient Connect()
+    private void BootstrapDispatcher()
     {
-        var client = new TcpClient();
-        client.Connect(new IPEndPoint(IPAddress.Parse("127.0.0.1"), _port));
-        return client;
-    }
-
-    /// <summary>
-    /// Keeps a connection to the Lifeboat alive. If the connection drops (Lifeboat restarted, stream error),
-    /// we reconnect and re-introduce ourselves instead of dying silently.
-    /// </summary>
-    private void BootstrapLoop()
-    {
-        TcpClient client = _bootstrapClient;
-        while (StayAlive)
-        {
-            try
-            {
-                if (client == null || !client.Connected)
-                {
-                    client = Connect();
-                    _bootstrapClient = client;
-                }
-                IntroduceAndDispatch(client);
-            }
-            catch (Exception ex)
-            {
-                Logger.Debug($"[RnetReverseRequestsListener] Connection to Lifeboat at port {_port} lost: {ex.Message}");
-            }
-
-            try { client?.Close(); } catch { }
-            client = null;
-
-            if (!StayAlive)
-                break;
-            Thread.Sleep(ReconnectDelay);
-        }
-    }
-
-    private void IntroduceAndDispatch(TcpClient client)
-    {
-        NetworkStream stream = client.GetStream();
+        var client = _bootstrapClient;
 
         // Introduce ourselves to the proxy
         HttpRequestSummary intro =
             HttpRequestSummary.FromJson("/proxy_intro", new NameValueCollection(), "{\"role\":\"diver\"}");
-        lock (_writeLock)
-            SimpleHttpProtocolParser.WriteRequest(stream, intro);
+        SimpleHttpProtocolParser.WriteRequest(client.GetStream(), intro);
 
-        var introResp = SimpleHttpProtocolParser.ReadResponse(stream, CancellationToken.None);
+        var introResp = SimpleHttpProtocolParser.ReadResponse(client.GetStream(), CancellationToken.None);
         if (introResp == null || !introResp.BodyString.Contains("\"status\":\"OK\""))
             throw new Exception("Diver couldn't register at Lifeboat");
 
-        Logger.Debug($"[RnetReverseRequestsListener] Connected. Proxy should be available at: http://127.0.0.1:{_port}/");
+        string listeningUrl = $"http://127.0.0.1:{_port}/";
+        Logger.Debug($"[RnetReverseRequestsListener] Connected. Proxy should be available at: {listeningUrl}");
 
-        Dispatcher(client, stream);
+        Dispatcher(client);
     }
 
-    private void Dispatcher(TcpClient client, NetworkStream networkStream)
+    private void Dispatcher(TcpClient client)
     {
-        while (StayAlive && client.Connected)
+        NetworkStream networkStream = client.GetStream();
+        while (_bootstrapStayAlive.WaitOne(TimeSpan.FromMilliseconds(100)) && client.Connected)
         {
-            // Throws IOException when the Lifeboat goes away; handled by BootstrapLoop.
             HttpRequestSummary request = SimpleHttpProtocolParser.ReadRequest(networkStream, CancellationToken.None);
             if (request == null)
                 continue;
@@ -135,8 +92,8 @@ public class RnetReverseRequestsListener : IRequestsListener
                     headers["requestId"] = requestId;
 
                 var resp = HttpResponseSummary.FromJson(HttpStatusCode.OK, body, headers);
-                // Requests are handled concurrently (Task.Run below) but they all share one socket.
-                // Serialize writes, otherwise concurrent responses interleave and corrupt the stream.
+                // Requests are handled concurrently but share one socket. Serialize writes,
+                // otherwise concurrent responses interleave and corrupt the stream.
                 lock (_writeLock)
                     SimpleHttpProtocolParser.WriteResponse(networkStream, resp);
             }
