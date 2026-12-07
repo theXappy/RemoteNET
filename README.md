@@ -75,6 +75,8 @@ RemoteApp remoteApp = RemoteAppFactory.Connect("MyNativeTarget.exe", RuntimeType
 If you have multiple processes running with the same name,  
 you can use the overload `Connect(System.Diagnostics.Process p, RuntimeType r)`.
 
+`RemoteApp` is disposable. Disposing it, directly or with `using`, only detaches your client. The diver stays in the target so later connections can reuse it. To shut the diver down, call `KillDiver()` before disposing.
+
 ### ✳️ Getting Existing Remote Objects
 First and foremost RemoteNET allows you to find existing objects in the remote app.  
 To do so you'll need to search the remote heap.  

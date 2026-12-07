@@ -252,8 +252,10 @@ namespace RemoteNET
         //
         public override void Dispose()
         {
-            _managedCommunicator?.KillDiver();
-            _managedCommunicator.Dispose();
+            // Detach only: unregister this client but leave the diver alive for other/future clients.
+            // Use RemoteApp.KillDiver() to explicitly shut the diver down.
+            try { _managedCommunicator?.UnregisterClient(); } catch { }
+            try { _managedCommunicator?.Dispose(); } catch { }
             _managedCommunicator = null;
             _procWithDiver = null;
         }
