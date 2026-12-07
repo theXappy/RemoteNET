@@ -76,7 +76,9 @@ public class RemoteRttiConstructorInfo : ConstructorInfo, IRttiMethodBase
 
     public override object Invoke(object obj, BindingFlags invokeAttr, Binder binder, object[] parameters, CultureInfo culture)
     {
-        return UnmanagedRemoteFunctionsInvokeHelper.Invoke(this.App as UnmanagedRemoteApp, DeclaringType, Name, obj, parameters);
+        // Using MangledName (like RemoteRttiMethodInfo) since plain ctor names are shared by all overloads
+        string funcName = string.IsNullOrEmpty(MangledName) ? Name : MangledName;
+        return UnmanagedRemoteFunctionsInvokeHelper.Invoke(this.App as UnmanagedRemoteApp, DeclaringType, funcName, obj, parameters);
     }
 
     public override bool IsDefined(Type attributeType, bool inherit)
