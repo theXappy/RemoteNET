@@ -78,5 +78,14 @@ public abstract class RemoteApp : IDisposable
     /// </summary>
     public virtual bool LaunchDebugger() => Communicator.LaunchDebugger();
 
+    /// <summary>
+    /// Explicitly shuts down the diver in the remote process. Note that <see cref="Dispose"/> only detaches
+    /// (unregisters this client) and leaves the diver running so later connections can reuse it.
+    /// </summary>
+    public virtual bool KillDiver() => Communicator.KillDiver();
+
+    /// <summary>
+    /// Detaches from the remote app. The diver is left alive for other/future clients.
+    /// </summary>
     public abstract void Dispose();
 }
