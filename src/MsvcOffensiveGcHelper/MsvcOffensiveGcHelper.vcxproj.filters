@@ -29,5 +29,19 @@
     <ClCompile Include="pch.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="InPlaceScan.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <MASM Include="ScanKernel_x64.asm">
+      <Filter>Source Files</Filter>
+    </MASM>
+    <MASM Include="ScanKernelAvx2_x64.asm">
+      <Filter>Source Files</Filter>
+    </MASM>
+    <MASM Include="ScanKernel_x86.asm">
+      <Filter>Source Files</Filter>
+    </MASM>
   </ItemGroup>
 </Project>
