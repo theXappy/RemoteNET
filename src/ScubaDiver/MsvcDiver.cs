@@ -642,15 +642,22 @@ namespace ScubaDiver
 
             if (overloads.Count == 0)
             {
-                Debugger.Launch();
                 Logger.Debug($"[MsvcDiver] Failed to Resolved method :/");
-                return QuickError("Couldn't find method in type.");
+                var sameName = msvcType.GetMethods()
+                    .Where(m => m.Name == request.MethodName || m.UndecoratedFunc.DecoratedName == request.MethodName)
+                    .Select(m => $"{m.UndecoratedFunc.DecoratedName} (args incl. this: {m.UndecoratedFunc.NumArgs})")
+                    .ToList();
+                string details = sameName.Any()
+                    ? $" Methods with that name exist but none takes {expectedArgCount} args (incl. 'this' for instance calls): {string.Join("; ", sameName)}"
+                    : " No method with that name (plain or mangled) exists on the type.";
+                return QuickError($"Couldn't find method {request.MethodName} in type {request.TypeFullName}.{details}");
             }
             if (overloads.Count > 1)
             {
-                Debugger.Launch();
                 Logger.Debug($"[MsvcDiver] Failed to Resolved method :/");
-                return QuickError($"Too many matches for {request.MethodName} in type {request.TypeFullName}. Got: {overloads.Count}");
+                string candidates = string.Join("; ", overloads.Select(m => m.UndecoratedFunc.DecoratedName));
+                return QuickError($"Too many matches for {request.MethodName} in type {request.TypeFullName}. Got: {overloads.Count}. " +
+                                  $"Pass the mangled (decorated) name instead to pick one. Candidates: {candidates}");
             }
             UndecoratedFunction method = overloads.Single().UndecoratedFunc;
 
