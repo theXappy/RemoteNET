@@ -130,57 +130,78 @@ public class Program
             Console.WriteLine($"[{port}][{stage}] " + msg);
         }
 
-        Log("Waiting for diver...");
         TcpListener listener = new TcpListener(IPAddress.Any, port);
         listener.Start();
 
+        // The current diver. It may disconnect and reconnect (e.g. after a stream error) at any time,
+        // so every new connection is checked: a diver introduction replaces the current diver, anything
+        // else is a client which is linked to whatever diver is current when it sends a request.
+        DiverConnection currentDiver = null;
+        object stateLock = new object();
+        List<ClientConnection> clients = new List<ClientConnection>();
+
+        Log("Waiting for diver...");
         while (true)
         {
-            // Wait for the first client to connect
-            Log($"Waiting for diver...");
-            TcpClient diverConnection = listener.AcceptTcpClient();
-            Log($"Diver Suspect: {diverConnection.Client.RemoteEndPoint}");
-            HttpRequestSummary msg = SimpleHttpProtocolParser.ReadRequest(diverConnection.GetStream(), CancellationToken.None);
-            string id = msg.QueryString.Get("requestId") ?? "999";
-            if (msg == null)
+            TcpClient accepted = listener.AcceptTcpClient();
+            Log($"New connection: {accepted.Client.RemoteEndPoint}");
+            // Classify each connection on its own task so a slow/idle connection can't block accepting others.
+            Task.Run(() => HandleNewConnection(accepted));
+        }
+
+        void HandleNewConnection(TcpClient connection)
+        {
+            HttpRequestSummary firstMsg;
+            try
             {
-                Log($"NOT a Diver: Connection close prematurely");
-                diverConnection.Close();
-                continue;
+                firstMsg = SimpleHttpProtocolParser.ReadRequest(connection.GetStream(), CancellationToken.None);
             }
-            if (msg.Url != "/proxy_intro" || msg.BodyString != "{\"role\":\"diver\"}")
+            catch (Exception ex)
             {
-                Log($"NOT a Diver: {diverConnection.Client.RemoteEndPoint}");
-                SendRejectRole(diverConnection, id, "No diver");
-                diverConnection.Close();
-                continue;
+                Log($"Connection closed prematurely: {ex.Message}");
+                connection.Close();
+                return;
+            }
+            if (firstMsg == null)
+            {
+                Log("Connection closed prematurely");
+                connection.Close();
+                return;
             }
 
-            SendAcceptRole(diverConnection, id);
-            stage++;
-            var DiverCon = new DiverConnection(diverConnection);
-            Log($" ~~~~> Diver Found: {diverConnection.Client.RemoteEndPoint} <~~~~~");
-
-            // Start accepting more clients
-            List<ClientConnection> clients = new List<ClientConnection>();
-            while (true)
+            bool isDiverIntro = firstMsg.Url == "/proxy_intro" && firstMsg.BodyString == "{\"role\":\"diver\"}";
+            if (isDiverIntro)
             {
-                Log("Waiting for connection...");
-                TcpClient clientConnection = listener.AcceptTcpClient();
-                Log("New client found! Linking to diver.");
-                var clientCon = new ClientConnection(clientConnection, DiverCon);
+                string id = firstMsg.QueryString.Get("requestId") ?? "999";
+                lock (stateLock)
+                {
+                    if (currentDiver != null && currentDiver.Alive)
+                        Log("A diver introduced itself while another one is connected. Replacing the old one.");
+                    SendAcceptRole(connection, id);
+                    stage++;
+                    currentDiver = new DiverConnection(connection);
+                }
+                Log($" ~~~~> Diver Found: {connection.Client.RemoteEndPoint} <~~~~~");
+                return;
+            }
 
-                // A good time to clean up dead clients
-                Log($"Cleaning up clients list. Count Before: {clients.Count}");
+            if (firstMsg.Url == "/proxy_intro")
+            {
+                // Unknown role
+                string id = firstMsg.QueryString.Get("requestId") ?? "999";
+                SendRejectRole(connection, id, "Unknown role");
+                connection.Close();
+                return;
+            }
+
+            // A regular client
+            var clientCon = new ClientConnection(connection, firstMsg, () => { lock (stateLock) return currentDiver; });
+            lock (stateLock)
+            {
                 clients = clients.Where(c => c.Alive).ToList();
-                Log($"Cleaning up clients list. Count After: {clients.Count}");
-
-                // Store current client so GC doesn't kill it
                 clients.Add(clientCon);
-                Log($"Added new client to list. New clients count: {clients.Count}");
+                Log($"Client linked. Live clients: {clients.Count}. Diver connected: {currentDiver?.Alive ?? false}");
             }
         }
     }
-
-
 }

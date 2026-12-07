@@ -7,16 +7,20 @@ namespace Lifeboat
     {
         public bool Alive { get; private set; }
         private TcpClient _client;
-        private DiverConnection _diver;
+        private readonly Func<DiverConnection> _diverProvider;
+        private HttpRequestSummary _firstRequest;
 
         private object _writeLock;
         private Task _worker;
 
-        public ClientConnection(TcpClient client, DiverConnection diver)
+        /// <param name="firstRequest">A request already read from the client's stream (may be null)</param>
+        /// <param name="diverProvider">Returns the current diver connection (it may be replaced if the diver reconnects)</param>
+        public ClientConnection(TcpClient client, HttpRequestSummary firstRequest, Func<DiverConnection> diverProvider)
         {
             Alive = true;
             _client = client;
-            _diver = diver;
+            _firstRequest = firstRequest;
+            _diverProvider = diverProvider;
 
             _writeLock = new object();
             _worker = Task.Run(Work);
@@ -29,13 +33,21 @@ namespace Lifeboat
             {
                 try
                 {
-                    HttpRequestSummary req = SimpleHttpProtocolParser.ReadRequest(_client.GetStream(), CancellationToken.None);
+                    HttpRequestSummary req = _firstRequest ?? SimpleHttpProtocolParser.ReadRequest(_client.GetStream(), CancellationToken.None);
+                    _firstRequest = null;
                     if (req == null)
                     {
                         break;
                     }
 
-                    _diver.SendAsync(req).ContinueWith(HandleResponse);
+                    DiverConnection diver = _diverProvider();
+                    if (diver == null || !diver.Alive)
+                    {
+                        string id = req.RequestId;
+                        HandleResponse(Task.FromResult(DiverConnection.MakeDiverGoneResponse(id)));
+                        continue;
+                    }
+                    diver.SendAsync(req).ContinueWith(HandleResponse);
                 }
                 catch (IOException)
                 {

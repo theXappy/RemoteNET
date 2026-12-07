@@ -7,6 +7,7 @@ namespace Lifeboat
     public class DiverConnection
     {
         public TcpClient TcpClient { get; private set; }
+        public bool Alive { get; private set; } = true;
         private readonly Task _writer;
         private readonly Task _reader;
 
@@ -46,14 +47,46 @@ namespace Lifeboat
                 _responseReceivedEvents[resp.RequestId].Set();
             }
             Console.WriteLine("[Diver Reader] Exiting...");
+            MarkDead();
+        }
+
+        /// <summary>
+        /// Marks this diver connection as dead and fails every pending request, so clients get an
+        /// error instead of waiting forever for a diver that is gone.
+        /// </summary>
+        private void MarkDead()
+        {
+            Alive = false;
+            _requests.CompleteAdding();
+            foreach (var kvp in _responseReceivedEvents)
+            {
+                _responses.TryAdd(kvp.Key, MakeDiverGoneResponse(kvp.Key));
+                kvp.Value.Set();
+            }
+            try { TcpClient.Close(); } catch { }
+        }
+
+        public static HttpResponseSummary MakeDiverGoneResponse(string requestId)
+        {
+            var headers = new Dictionary<string, string> { ["requestId"] = requestId };
+            return HttpResponseSummary.FromJson(System.Net.HttpStatusCode.ServiceUnavailable,
+                "{\"error\":\"Lifeboat: the diver disconnected. It may reconnect shortly; retry the request.\"}", headers);
         }
 
         private void Writer()
         {
-            Console.WriteLine("[Diver Writer] Exiting...");
-            foreach (HttpRequestSummary request in _requests.GetConsumingEnumerable())
+            Console.WriteLine("[Diver Writer] Started");
+            try
             {
-                SimpleHttpProtocolParser.Write(TcpClient.GetStream(), request);
+                foreach (HttpRequestSummary request in _requests.GetConsumingEnumerable())
+                {
+                    SimpleHttpProtocolParser.Write(TcpClient.GetStream(), request);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Diver Writer] Error: {ex.Message}");
+                try { TcpClient.Close(); } catch { } // Makes the reader exit and mark us dead
             }
             Console.WriteLine("[Diver Writer] Exiting...");
         }
@@ -67,7 +100,18 @@ namespace Lifeboat
             AutoResetEvent responseEvent = new AutoResetEvent(false);
             _responseReceivedEvents[newId] = responseEvent;
 
-            _requests.Add(req);
+            try
+            {
+                if (!Alive)
+                    throw new InvalidOperationException();
+                _requests.Add(req);
+            }
+            catch (InvalidOperationException)
+            {
+                // Diver is gone (adding completed)
+                _responseReceivedEvents.TryRemove(newId, out _);
+                return MakeDiverGoneResponse(oldId);
+            }
 
             await responseEvent.WaitOneAsync();
 
