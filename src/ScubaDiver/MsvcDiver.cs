@@ -34,7 +34,7 @@ namespace ScubaDiver
             _responseBodyCreators["/gc"] = MakeGcHookModuleResponse;
             _responseBodyCreators["/gc_stats"] = MakeGcStatsResponse;
             _typesManager = new MsvcTypesManager();
-            _freezer = new MsvcFrozenItemsCollection(_offensiveGC);
+            _freezer = new MsvcFrozenItemsCollection(_offensiveGC, _typesManager);
         }
 
         public override void Start()
@@ -488,22 +488,20 @@ namespace ScubaDiver
             }
 
             // Instances recorded by the offensive GC's constructor hooks (modules enabled through /gc)
+            foreach (var kvp in _offensiveGC.ClassInstances.Where(kvp => moduleNameFilter(kvp.Key)))
             {
-                foreach (var kvp in _offensiveGC.ClassInstances.Where(kvp => moduleNameFilter(kvp.Key)))
+                string module = kvp.Key;
+                foreach (var kvp2 in kvp.Value.Where(kvp2 => typeFilter(kvp2.Key)))
                 {
-                    string module = kvp.Key;
-                    foreach (var kvp2 in kvp.Value.Where(kvp2 => typeFilter(kvp2.Key)))
+                    string className = kvp2.Key;
+                    foreach (nuint address in kvp2.Value)
                     {
-                        string className = kvp2.Key;
-                        foreach (nuint address in kvp2.Value)
+                        HeapDump.HeapObject ho = new HeapDump.HeapObject()
                         {
-                            HeapDump.HeapObject ho = new HeapDump.HeapObject()
-                            {
-                                Address = address,
-                                Type = $"{module}!{className}"
-                            };
-                            output.Objects.Add(ho);
-                        }
+                            Address = address,
+                            Type = $"{module}!{className}"
+                        };
+                        output.Objects.Add(ho);
                     }
                 }
             }
@@ -583,8 +581,7 @@ namespace ScubaDiver
                 }
                 Rtti.TypeInfo typeInfo = matchingType.TypeInfo;
 
-                ProtectFromDeletion(typeInfo, (nuint)xoredVftable);
-                _freezer.Pin(objAddr);
+                _freezer.Pin(objAddr, typeInfo, (nuint)xoredVftable);
 
                 ObjectDump od = new ObjectDump()
                 {
@@ -599,19 +596,6 @@ namespace ScubaDiver
             {
                 return QuickError("Failed Getting the object for the user. Error: " + e.Message);
             }
-        }
-
-        /// <summary>
-        /// Makes sure pinned instances of <paramref name="typeInfo"/> survive their owner deleting them: `free` hooks
-        /// in every module (including modules loaded since the diver started) and hooks on the type's destructors.
-        /// </summary>
-        private void ProtectFromDeletion(Rtti.TypeInfo typeInfo, nuint xoredVftable)
-        {
-            List<UndecoratedModule> allModules = _typesManager.GetUndecoratedModules();
-            _offensiveGC.HookFreeFuncsInAllModules(allModules);
-            UndecoratedModule typeModule = allModules.FirstOrDefault(m => m.Name == typeInfo.ModuleName);
-            if (typeModule != null)
-                _offensiveGC.ProtectDtorsOf(typeModule, typeInfo, xoredVftable);
         }
 
         protected override string MakeCreateObjectResponse(ScubaDiverMessage arg)

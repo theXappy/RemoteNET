@@ -175,8 +175,13 @@ namespace ScubaDiver
                     return;
 
                 HashSet<nuint> excluded = GetDiverAndRuntimeModuleBases();
-                // The `free` variants exported by the CRT modules, by name. The C++ helper allocates one proxy per
-                // exported function.
+                // Strategy:
+                // --------
+                // Free functions are exported from the CRT DLLs.
+                // Our target modules call one of those whenever they free memory.
+                // We hook the IAT of each target module to point to our proxy function.
+                // The proxy function (from the C++ helper) takes care of monitoring for "frozen" objects
+                // and prevents them from being deallocated.
                 var exportedFreeFuncs = new Dictionary<string, List<DllExport>>();
                 foreach (string funcName in new[] { "free", "_free", "_free_dbg" })
                     exportedFreeFuncs[funcName] = GetAllExportedFreeFuncs(allModules, funcName).Values.ToList();
@@ -227,10 +232,11 @@ namespace ScubaDiver
         /// Hooks the destructors of <paramref name="type"/>, so a pinned instance isn't destroyed when its owner
         /// deletes it (the `free` hooks only keep its memory). Done per type, when an instance is first pinned.
         /// Two functions are hooked:
-        ///  * The exported destructor (~X), for direct destructor calls.
+        ///  * The exported destructor (~MyClass), for direct destructor calls.
         ///  * The deleting destructor: the vftable slot that `delete` calls through a base pointer. It destroys and
-        ///    frees the object, and usually has ~X inlined, so hooking ~X alone doesn't catch `delete`. It isn't
-        ///    exported, so it is found as the slot whose code references ~X (see <see cref="FindDeletingDtor"/>).
+        ///    frees the object, and usually has ~MyClass inlined, so hooking ~MyClass alone doesn't catch `delete`.
+        ///    It isn't exported, so it is found as the slot whose code references ~MyClass
+        ///    (see <see cref="FindDeletingDtor"/>).
         /// </summary>
         public void ProtectDtorsOf(UndecoratedModule module, TypeInfo type, nuint xoredVftable)
         {
@@ -294,8 +300,8 @@ namespace ScubaDiver
                 for (int i = 0; i + 4 <= length; i++)
                 {
                     int value = *(int*)(code + i);
-                    // x64: a call/jmp rel32 or RIP-relative operand ending at i+4 (as in `lea r9, [~X]`).
-                    // x86: the same rel32 for calls, or ~X's absolute address as an immediate.
+                    // x64: a call/jmp rel32 or RIP-relative operand ending at i+4 (as in `lea r9, [~MyClass]`).
+                    // x86: the same rel32 for calls, or ~MyClass's absolute address as an immediate.
                     nuint relativeTarget = (nuint)((long)func + i + 4 + value);
                     if (relativeTarget == dtorAddress || (IntPtr.Size == 4 && (nuint)(uint)value == dtorAddress))
                         return func;
