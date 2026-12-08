@@ -243,7 +243,7 @@ namespace ScubaDiver
         protected override PropertyInfo GetPropertyImpl(string name, BindingFlags bindingAttr, Binder binder, Type returnType, Type[] types, ParameterModifier[] modifiers) => throw new NotImplementedException();
     }
 
-    public class MsvcTypesManager
+    public class MsvcTypesManager : IDisposable
     {
         private TricksterWrapper _tricksterWrapper = null;
         private MemoryScanner _memoryScanner = null;
@@ -273,6 +273,11 @@ namespace ScubaDiver
             _memoryScanner = new MemoryScanner();
             _exportsMaster = _tricksterWrapper.ExportsMaster;
             _exportsCache = new();
+        }
+
+        public void Dispose()
+        {
+            _memoryScanner?.Dispose();
         }
 
         public List<UndecoratedModule> GetUndecoratedModules(MsvcModuleFilter filter = null)
