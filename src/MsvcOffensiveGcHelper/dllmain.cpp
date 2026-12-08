@@ -27,51 +27,77 @@
 
 #define EXPORT __declspec(dllexport)
 
-#define INITIAL_SIZE 10
+#define INITIAL_SIZE 64
 
-void** trackedAddresses = NULL;
-size_t trackedCount = 0;
-size_t arraySize = INITIAL_SIZE;
+// Pinned ("frozen") addresses, kept sorted so a lookup is a binary search.
+// Every hooked `free` in the process looks up this list, while the diver adds and removes entries from its own
+// threads. Access is guarded by an SRW lock: shared for lookups, exclusive for changes, so a lookup never sees a
+// half-updated array.
+static SRWLOCK trackedLock = SRWLOCK_INIT;
+static void** trackedAddresses = NULL;
+static size_t trackedCount = 0;
+static size_t arraySize = 0;
 
 // ----------------
 // Address Tracking
 // ----------------
 
-// Helper to grow the array if necessary
-void GrowArrayIfNeeded() {
-    if (trackedCount >= arraySize) {
-        arraySize *= 2;
-        void** temp = (void**)realloc(trackedAddresses, arraySize * sizeof(void*));
-        if (temp == NULL) {
-            // Handle memory allocation failure
-            msgboxf("Memory allocation failed while growing the array.");
-            return;
-        }
-        trackedAddresses = temp;
+// Index of the first entry >= address. Call with the lock held.
+static size_t LowerBound(void* address) {
+    size_t lo = 0, hi = trackedCount;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if ((uintptr_t)trackedAddresses[mid] < (uintptr_t)address)
+            lo = mid + 1;
+        else
+            hi = mid;
     }
+    return lo;
+}
+
+static bool IsTracked(void* address) {
+    // Fast path for the common case of nothing pinned: no lock, so frees are not serialized on the lock's cache line.
+    // A pin racing with a free of the same address can't be decided either way, so a stale read is harmless.
+    if (*(volatile size_t*)&trackedCount == 0)
+        return false;
+    AcquireSRWLockShared(&trackedLock);
+    size_t i = LowerBound(address);
+    bool found = i < trackedCount && trackedAddresses[i] == address;
+    ReleaseSRWLockShared(&trackedLock);
+    return found;
 }
 
 EXPORT void AddAddress(void* address) {
-    if (!trackedAddresses) {
-        trackedAddresses = (void**)malloc(arraySize * sizeof(void*));
-        if (!trackedAddresses) {
-            // Handle memory allocation failure
-            msgboxf("Memory allocation failed while initializing the array.");
-            return;
+    AcquireSRWLockExclusive(&trackedLock);
+    size_t i = LowerBound(address);
+    if (i == trackedCount || trackedAddresses[i] != address) {
+        if (trackedCount >= arraySize) {
+            size_t newSize = arraySize == 0 ? INITIAL_SIZE : arraySize * 2;
+            void** temp = (void**)realloc(trackedAddresses, newSize * sizeof(void*));
+            if (temp != NULL) {
+                trackedAddresses = temp;
+                arraySize = newSize;
+            }
+        }
+        if (trackedCount < arraySize) {
+            memmove(&trackedAddresses[i + 1], &trackedAddresses[i], (trackedCount - i) * sizeof(void*));
+            trackedAddresses[i] = address;
+            trackedCount++;
+        } else {
+            OutputDebugStringA("[mogHelper][ERROR] AddAddress: out of memory, address NOT pinned\n");
         }
     }
-    GrowArrayIfNeeded();
-	trackedAddresses[trackedCount++] = address;
+    ReleaseSRWLockExclusive(&trackedLock);
 }
 
-// Exported method to remove an address from the tracking list
 EXPORT void RemoveAddress(void* address) {
-    for (size_t i = 0; i < trackedCount; ++i) {
-        if (trackedAddresses[i] == address) {
-            trackedAddresses[i] = trackedAddresses[--trackedCount];  // Replace with the last element
-            break;
-        }
+    AcquireSRWLockExclusive(&trackedLock);
+    size_t i = LowerBound(address);
+    if (i < trackedCount && trackedAddresses[i] == address) {
+        memmove(&trackedAddresses[i], &trackedAddresses[i + 1], (trackedCount - i - 1) * sizeof(void*));
+        trackedCount--;
     }
+    ReleaseSRWLockExclusive(&trackedLock);
 }
 
 // ----------------
@@ -88,10 +114,8 @@ void* originalFreeFunctions[MAX_HOOKS] = { nullptr };
 // I'm risking violating the stack and this only works because both my function and the callees use `cdecl`
 #define DEFINE_HOOK_FOR_FREE(index) \
     EXPORT void HookForFree##index(void* ptr, void* garbgeOrDebugArg) { \
-        for (size_t i = 0; i < trackedCount; ++i) { \
-            if (trackedAddresses[i] == ptr) { \
-                return; /* Do not free */ \
-            } \
+        if (ptr != nullptr && IsTracked(ptr)) { \
+            return; /* Pinned: do not free */ \
         } \
         if (originalFreeFunctions[index] != nullptr) { \
             reinterpret_cast<void(*)(void*, void*)>(originalFreeFunctions[index])(ptr, garbgeOrDebugArg); \
@@ -129,40 +153,10 @@ EXPORT int AllocateHookForModule(void* originalFree) {
     return -1;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // Free resources when done
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserved) {
     switch (ul_reason_for_call) {
     case DLL_PROCESS_ATTACH:
-        trackedAddresses = NULL;
-        trackedCount = 0;
-        arraySize = INITIAL_SIZE;
         break;
     case DLL_PROCESS_DETACH:
         if (trackedAddresses) {

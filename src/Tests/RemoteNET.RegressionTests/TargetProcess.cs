@@ -30,6 +30,7 @@ namespace RemoteNET.RegressionTests
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                RedirectStandardInput = true,
                 CreateNoWindow = true,
                 WorkingDirectory = Path.GetDirectoryName(exePath)!,
             };
@@ -84,6 +85,26 @@ namespace RemoteNET.RegressionTests
         }
 
         public string OutputSoFar => string.Join(Environment.NewLine, _output);
+
+        /// <summary>Sends one command line to the target's STDIN (targets that take commands document them).</summary>
+        public void SendLine(string line)
+        {
+            Process.StandardInput.WriteLine(line);
+            Process.StandardInput.Flush();
+        }
+
+        /// <summary>Waits until the target prints a STDOUT line equal to <paramref name="expected"/>.</summary>
+        public bool WaitForLine(string expected, TimeSpan timeout)
+        {
+            Stopwatch sw = Stopwatch.StartNew();
+            while (sw.Elapsed < timeout)
+            {
+                if (StdoutLines.Any(l => l.Trim() == expected))
+                    return true;
+                Thread.Sleep(50);
+            }
+            return false;
+        }
 
         /// <summary>Lines the target wrote to STDOUT (everything before the ready marker is guaranteed to be here).</summary>
         public IReadOnlyList<string> StdoutLines =>

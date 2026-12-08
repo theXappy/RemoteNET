@@ -108,7 +108,7 @@ namespace Shop
     };
 }
 
-// Global roots: nothing is ever freed, so the heap scan sees a stable picture.
+// Global roots: nothing is freed unless a test asks for it (see CommandLoop), so the heap scan sees a stable picture.
 static std::vector<Shop::Entity*> g_entities;
 static Shop::Inventory* g_inventory = nullptr;
 
@@ -143,6 +143,33 @@ static void BuildShop()
     g_inventory->Add(license);
 }
 
+// Commands from the test harness on STDIN, one per line:
+//   DELETE 0x<address>   deletes that entity through its base pointer (virtual destructor + operator delete),
+//                        then prints "DELETED 0x<address>".
+// Used to check that objects pinned by RemoteNET survive their owner deleting them.
+static DWORD WINAPI CommandLoop(LPVOID)
+{
+    char line[256];
+    while (fgets(line, sizeof(line), stdin) != nullptr)
+    {
+        unsigned long long address = 0;
+        if (sscanf_s(line, "DELETE 0x%llX", &address) != 1)
+            continue;
+        for (size_t i = 0; i < g_entities.size(); ++i)
+        {
+            if ((uintptr_t)g_entities[i] != (uintptr_t)address)
+                continue;
+            Shop::Entity* victim = g_entities[i];
+            g_entities.erase(g_entities.begin() + i);
+            delete victim;
+            break;
+        }
+        printf("DELETED 0x%llX\n", address);
+        fflush(stdout);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     int maxLifetimeMinutes = 15;
@@ -171,6 +198,8 @@ int main(int argc, char** argv)
     printf("PID: %lu\n", GetCurrentProcessId());
     printf("REMOTENET_TARGET_READY\n");
     fflush(stdout);
+
+    CloseHandle(CreateThread(nullptr, 0, CommandLoop, nullptr, 0, nullptr));
 
     ULONGLONG deadline = GetTickCount64() + (ULONGLONG)maxLifetimeMinutes * 60 * 1000;
     while (GetTickCount64() < deadline)

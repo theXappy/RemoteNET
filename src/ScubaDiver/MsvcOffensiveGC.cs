@@ -132,52 +132,207 @@ namespace ScubaDiver
             _alreadyHookedModules.AddRange(modules);
         }
 
-        public void HookAllFreeFuncs(UndecoratedModule targetUndecoratedModule, List<UndecoratedModule> allModules)
+        // +--------------------------------------------+
+        // | Pinning protection: free hooks, dtor hooks |
+        // +--------------------------------------------+
+
+        private static readonly object _protectionLock = new();
+        // Modules whose `free` imports were already considered (hooked or found not to import `free`), by base address.
+        private readonly HashSet<nuint> _freeHookedModules = new();
+        // Types whose destructors were hooked so pinned instances are not destroyed.
+        private readonly HashSet<TypeInfo> _dtorProtectedTypes = new();
+        private bool _helperLoaded;
+
+        private void EnsureHelperLoaded()
         {
-            // Make sure our C++ Helper is loaded before accessing anything from the `MsvcOffensiveGcHelper` class
-            // otherwise the loading the P/Invoke methods will fail on "Failed to load DLL".
+            if (_helperLoaded)
+                return;
+            // Load the C++ helper from the diver's directory before touching any `MsvcOffensiveGcHelper` P/Invoke,
+            // otherwise those fail with "Failed to load DLL".
+            string assmDir = System.IO.Path.GetDirectoryName(typeof(MsvcOffensiveGC).Assembly.Location);
+            string helperPath = System.IO.Path.Combine(assmDir, "MsvcOffensiveGcHelper.dll");
+            FreeLibrarySafeHandle res = PInvoke.LoadLibrary(helperPath);
+            if (res.IsInvalid)
+                throw new Exception($"LoadLibrary failed for {helperPath}");
+            _helperLoaded = true;
+        }
+
+        /// <summary>
+        /// Routes the `free` imports of every module that wasn't handled yet through the C++ helper, which refuses to
+        /// free pinned addresses. Cheap when no new modules were loaded since the last call.
+        /// The diver's own modules and the .NET runtime's are left alone: pinned objects belong to the target.
+        /// </summary>
+        public void HookFreeFuncsInAllModules(List<UndecoratedModule> allModules)
+        {
+            lock (_protectionLock)
             {
-                System.Reflection.Assembly assm = typeof(MsvcOffensiveGC).Assembly;
-                string assmDir = System.IO.Path.GetDirectoryName(assm.Location);
-                string helperPath = System.IO.Path.Combine(assmDir, "MsvcOffensiveGcHelper.dll");
-                FreeLibrarySafeHandle res = PInvoke.LoadLibrary(helperPath);
-                if (res.IsInvalid)
+                EnsureHelperLoaded();
+
+                List<UndecoratedModule> newModules = allModules
+                    .Where(m => !_freeHookedModules.Contains(m.ModuleInfo.BaseAddress))
+                    .ToList();
+                if (newModules.Count == 0)
+                    return;
+
+                HashSet<nuint> excluded = GetDiverAndRuntimeModuleBases();
+                // The `free` variants exported by the CRT modules, by name. The C++ helper allocates one proxy per
+                // exported function.
+                var exportedFreeFuncs = new Dictionary<string, List<DllExport>>();
+                foreach (string funcName in new[] { "free", "_free", "_free_dbg" })
+                    exportedFreeFuncs[funcName] = GetAllExportedFreeFuncs(allModules, funcName).Values.ToList();
+
+                int hooked = 0;
+                foreach (UndecoratedModule module in newModules)
                 {
-                    throw new Exception($"LoadLibrary failed for {helperPath}");
+                    _freeHookedModules.Add(module.ModuleInfo.BaseAddress);
+                    if (excluded.Contains(module.ModuleInfo.BaseAddress))
+                        continue;
+                    foreach (var kvp in exportedFreeFuncs)
+                    {
+                        foreach (DllExport freeFunc in kvp.Value)
+                        {
+                            IntPtr proxyPtr = MsvcOffensiveGcHelper.GetOrAddReplacement((IntPtr)freeFunc.Address);
+                            // Succeeds only if this module imports this exact function; a module imports each
+                            // variant from at most one CRT.
+                            if (Loader.HookIAT((IntPtr)(ulong)module.ModuleInfo.BaseAddress, (IntPtr)freeFunc.Address, proxyPtr))
+                            {
+                                hooked++;
+                                break;
+                            }
+                        }
+                    }
+                }
+                Logger.Debug($"[{nameof(MsvcOffensiveGC)}] Hooked {hooked} `free` imports in {newModules.Count} new modules");
+            }
+        }
+
+        private static HashSet<nuint> GetDiverAndRuntimeModuleBases()
+        {
+            string diverDir = System.IO.Path.GetDirectoryName(typeof(MsvcOffensiveGC).Assembly.Location);
+            string runtimeDir = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
+            HashSet<nuint> res = new();
+            foreach (ProcessModule pm in Process.GetCurrentProcess().Modules)
+            {
+                string path = pm.FileName ?? "";
+                if (path.StartsWith(diverDir, StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith(runtimeDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    res.Add((nuint)(ulong)pm.BaseAddress);
                 }
             }
+            return res;
+        }
 
-            // Strategy:
-            // --------
-            // Free functions are exported from the CRT DLLs.
-            // Our target module is calling one of those whever it tries to free memory.
-            // We're going to hooking the IAT of the target module to point to our proxy function.
-            // The proxy method (from the C++ helper) will take care of monitoring for "frozen" objects
-            // and prevent them from being deallocated.
-            ModuleInfo targetModule = targetUndecoratedModule.ModuleInfo;
-            foreach (string funcName in new[] { "free", "_free", "_free_dbg" })
+        /// <summary>
+        /// Hooks the destructors of <paramref name="type"/>, so a pinned instance isn't destroyed when its owner
+        /// deletes it (the `free` hooks only keep its memory). Done per type, when an instance is first pinned.
+        /// Two functions are hooked:
+        ///  * The exported destructor (~X), for direct destructor calls.
+        ///  * The deleting destructor: the vftable slot that `delete` calls through a base pointer. It destroys and
+        ///    frees the object, and usually has ~X inlined, so hooking ~X alone doesn't catch `delete`. It isn't
+        ///    exported, so it is found as the slot whose code references ~X (see <see cref="FindDeletingDtor"/>).
+        /// </summary>
+        public void ProtectDtorsOf(UndecoratedModule module, TypeInfo type, nuint xoredVftable)
+        {
+            lock (_protectionLock)
             {
-                Dictionary<ModuleInfo, DllExport> modulesToExportedFreeFuncs = GetAllExportedFreeFuncs(allModules, funcName);
-                foreach (DllExport freeFunc in modulesToExportedFreeFuncs.Values)
+                if (!_dtorProtectedTypes.Add(type))
+                    return;
+                // The module keys its types by instance, and the pinned object's type may be a different instance
+                // describing the same type.
+                TypeInfo moduleType = module.Types.FirstOrDefault(t => t.NamespaceAndName == type.NamespaceAndName) ?? type;
+                if (!module.TryGetTypeFunc(moduleType, GetDtorName(moduleType), out var typeDtors))
                 {
-                    // Ask the C++ Helper to func a proxy function to the given "free" function.
-                    IntPtr proxyPtr = MsvcOffensiveGcHelper.GetOrAddReplacement((IntPtr)freeFunc.Address);
+                    Logger.Debug($"[{nameof(MsvcOffensiveGC)}] No exported destructor for {type.FullTypeName}; pinned instances are only protected from `free`");
+                    return;
+                }
+                HookDtors(new Dictionary<TypeInfo, List<UndecoratedFunction>> { [type] = typeDtors });
 
-                    // Hook the IAT of the target module to point to the proxy function.
-                    bool replacementRes = Loader.HookIAT((IntPtr)(ulong)targetModule.BaseAddress, (IntPtr)freeFunc.Address, proxyPtr);
-
-                    if (replacementRes)
+                foreach (UndecoratedFunction dtor in typeDtors)
+                {
+                    nuint deletingDtor = FindDeletingDtor(module.ModuleInfo, xoredVftable, dtor.Address);
+                    if (deletingDtor == 0)
                     {
-                        // Found the right import! Breaking so we don't override the "original free ptr" with wrong matches.
-                        break;
+                        Logger.Debug($"[{nameof(MsvcOffensiveGC)}] Deleting destructor of {type.FullTypeName} not found; `delete` will still run its destructor");
+                        continue;
                     }
-                    else
-                    {
-                        // Not sure when this happens....
-                        Logger.Debug($"[{nameof(MsvcOffensiveGC)}][ERROR] Failed to hook '{funcName}' at 0x{freeFunc.Address:x16}");
-                    }
+                    var deletingDtorFunc = new UndecoratedInternalFunction(module.ModuleInfo,
+                        undecoratedName: $"{type.Name}::`deleting destructor'",
+                        undecoratedFullName: $"{type.FullTypeName}::`deleting destructor'",
+                        decoratedName: $"{dtor.DecoratedName}`deleting",
+                        address: deletingDtor,
+                        numArgs: 2, // this, flags
+                        retType: "void*");
+                    DetoursNetWrapper.Instance.AddHook(type, deletingDtorFunc, UnifiedDtor, HarmonyPatchPosition.Prefix);
                 }
             }
+        }
+
+        /// <summary>
+        /// Finds the vftable slot holding the type's deleting destructor: the slot whose code references the type's
+        /// destructor <paramref name="dtorAddress"/>, either calling it or, when it was inlined, passing it to the
+        /// array-destruction helper (MSVC's vector deleting destructor does that). Returns 0 if no slot does.
+        /// </summary>
+        private static unsafe nuint FindDeletingDtor(ModuleInfo module, nuint xoredVftable, nuint dtorAddress)
+        {
+            const int MaxSlots = 64;
+            const int CodeBytesToSearch = 256;
+            List<(nuint Start, nuint End)> codeRanges = GetExecutableSections(module);
+            nuint* vftable = (nuint*)(xoredVftable ^ FirstClassTypeInfo.XorMask);
+            for (int slot = 0; slot < MaxSlots; slot++)
+            {
+                nuint func = vftable[slot];
+                // Every slot points at code in the module. Anything else (a zero, or the RTTI pointer that precedes
+                // the next vftable) means we're past the end of this vftable.
+                int section = codeRanges.FindIndex(r => func >= r.Start && func < r.End);
+                if (section == -1)
+                    break;
+                if (func == dtorAddress)
+                    continue;
+                byte* code = (byte*)func;
+                int length = (int)Math.Min((ulong)CodeBytesToSearch, (ulong)(codeRanges[section].End - func));
+                for (int i = 0; i + 4 <= length; i++)
+                {
+                    int value = *(int*)(code + i);
+                    // x64: a call/jmp rel32 or RIP-relative operand ending at i+4 (as in `lea r9, [~X]`).
+                    // x86: the same rel32 for calls, or ~X's absolute address as an immediate.
+                    nuint relativeTarget = (nuint)((long)func + i + 4 + value);
+                    if (relativeTarget == dtorAddress || (IntPtr.Size == 4 && (nuint)(uint)value == dtorAddress))
+                        return func;
+                }
+            }
+            return 0;
+        }
+
+        /// <summary>
+        /// The address ranges of the module's executable sections, read from its PE headers in memory.
+        /// </summary>
+        private static unsafe List<(nuint Start, nuint End)> GetExecutableSections(ModuleInfo module)
+        {
+            const uint IMAGE_SCN_MEM_EXECUTE = 0x20000000;
+            const int SectionHeaderSize = 40;
+            byte* imageBase = (byte*)module.BaseAddress;
+            byte* ntHeaders = imageBase + *(int*)(imageBase + 0x3C); // IMAGE_DOS_HEADER.e_lfanew
+            ushort numberOfSections = *(ushort*)(ntHeaders + 4 + 2); // after the signature: FileHeader.NumberOfSections
+            ushort sizeOfOptionalHeader = *(ushort*)(ntHeaders + 4 + 16); // FileHeader.SizeOfOptionalHeader
+            byte* sectionHeaders = ntHeaders + 4 + 20 + sizeOfOptionalHeader;
+
+            var ranges = new List<(nuint Start, nuint End)>();
+            for (int i = 0; i < numberOfSections; i++)
+            {
+                byte* header = sectionHeaders + i * SectionHeaderSize;
+                uint virtualSize = *(uint*)(header + 8);
+                uint virtualAddress = *(uint*)(header + 12);
+                uint characteristics = *(uint*)(header + 36);
+                if ((characteristics & IMAGE_SCN_MEM_EXECUTE) != 0)
+                    ranges.Add((module.BaseAddress + virtualAddress, module.BaseAddress + virtualAddress + virtualSize));
+            }
+            return ranges;
+        }
+
+        private static string GetDtorName(TypeInfo type)
+        {
+            return $"{type.NamespaceAndName}::~{type.Name}";
         }
 
         private static Dictionary<ModuleInfo, DllExport> GetAllExportedFreeFuncs(List<UndecoratedModule> allModules, string funcName)
@@ -238,15 +393,7 @@ namespace ScubaDiver
         private Dictionary<TypeInfo, List<UndecoratedFunction>> GetCtors(List<UndecoratedModule> modules)
         {
             string GetCtorName(TypeInfo type)
-            {
-                string fullTypeName = type.Name;
-                string className = fullTypeName;
-                if (fullTypeName.Contains("::"))
-                {
-                    className = fullTypeName.Substring(fullTypeName.LastIndexOf("::") + 2);
-                }
-                return $"{fullTypeName}::{className}";
-            }
+                => $"{type.NamespaceAndName}::{type.Name}";
 
             void ProcessSingleModule(UndecoratedModule module,
                 Dictionary<TypeInfo, List<UndecoratedFunction>> workingDict)
@@ -272,17 +419,6 @@ namespace ScubaDiver
         }
         private Dictionary<TypeInfo, List<UndecoratedFunction>> GetDtors(List<UndecoratedModule> modules)
         {
-            string GetDtorName(TypeInfo type)
-            {
-                string fullTypeName = type.Name;
-                string className = fullTypeName;
-                if (fullTypeName.Contains("::"))
-                {
-                    className = fullTypeName.Substring(fullTypeName.LastIndexOf("::") + 2);
-                }
-                return $"{fullTypeName}::~{className}";
-            }
-
             void ProcessSingleModule(UndecoratedModule module,
                 Dictionary<TypeInfo, List<UndecoratedFunction>> workingDict)
             {

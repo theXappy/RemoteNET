@@ -21,14 +21,20 @@ namespace ScubaDiver
     public class MsvcDiver : DiverBase
     {
         private MsvcTypesManager _typesManager = null;
-        private MsvcOffensiveGC _offensiveGC = null;
-        private MsvcFrozenItemsCollection _freezer = null;
+        // The offensive GC keeps objects handed to clients alive: every object returned is pinned, and pinned
+        // objects are never freed (`free` hooks) or destroyed (destructor hooks). It is always on.
+        private readonly MsvcOffensiveGC _offensiveGC = new();
+        private readonly MsvcFrozenItemsCollection _freezer;
+        // Set if the `free` hooks could not be installed at start; pinning then fails instead of returning objects
+        // that are not protected.
+        private Exception _offensiveGcInitError;
 
         public MsvcDiver(IRequestsListener listener) : base(listener)
         {
             _responseBodyCreators["/gc"] = MakeGcHookModuleResponse;
             _responseBodyCreators["/gc_stats"] = MakeGcStatsResponse;
             _typesManager = new MsvcTypesManager();
+            _freezer = new MsvcFrozenItemsCollection(_offensiveGC);
         }
 
         public override void Start()
@@ -39,11 +45,26 @@ namespace ScubaDiver
             var nsJson = InitNewtonsoftJson();
             Logger.Debug("[MsvcDiver] Newtonsoft.Json's module path: " + nsJson.Location);
 
+            // Install the `free` hooks before serving any request, so no object is returned before they are in place.
+            try
+            {
+                _offensiveGC.HookFreeFuncsInAllModules(_typesManager.GetUndecoratedModules());
+            }
+            catch (Exception e)
+            {
+                _offensiveGcInitError = e;
+                Logger.Debug($"[MsvcDiver] Offensive GC init failed, pinning will fail: {e}");
+            }
+
             base.Start();
         }
 
 
 
+        /// <summary>
+        /// Instance tracking for a module: hooks its constructors, destructors and `operator new` to record live
+        /// instances and class sizes (see /gc_stats). Not needed for pinning, which is always on.
+        /// </summary>
         protected string MakeGcHookModuleResponse(ScubaDiverMessage req)
         {
             string assemblyFilter = req.QueryString.Get("assembly");
@@ -51,20 +72,10 @@ namespace ScubaDiver
                 return QuickError("'assembly' parameter can't be null or wildcard.");
 
             Predicate<string> moduleNameFilter = Filter.CreatePredicate(assemblyFilter);
-            if (_offensiveGC == null)
-            {
-                _offensiveGC = new MsvcOffensiveGC();
-                _freezer = new MsvcFrozenItemsCollection(_offensiveGC);
-            }
-
             List<UndecoratedModule> undecoratedModules = _typesManager.GetUndecoratedModules(moduleNameFilter);
             try
             {
                 _offensiveGC.HookModules(undecoratedModules);
-                foreach (UndecoratedModule module in undecoratedModules)
-                {
-                    _offensiveGC.HookAllFreeFuncs(module, _typesManager.GetUndecoratedModules());
-                }
             }
             catch (Exception e)
             {
@@ -476,8 +487,7 @@ namespace ScubaDiver
                 }
             }
 
-            // Heap & Search using Offensive GC (if enabled)
-            if (_offensiveGC != null)
+            // Instances recorded by the offensive GC's constructor hooks (modules enabled through /gc)
             {
                 foreach (var kvp in _offensiveGC.ClassInstances.Where(kvp => moduleNameFilter(kvp.Key)))
                 {
@@ -517,7 +527,6 @@ namespace ScubaDiver
         {
             string objAddrStr = arg.QueryString.Get("address");
             string fullTypeName = arg.QueryString.Get("type_name");
-            bool pinningRequested = arg.QueryString.Get("pinRequest").ToUpper() == "TRUE";
             bool hashCodeFallback = arg.QueryString.Get("hashcode_fallback").ToUpper() == "TRUE";
             string hashCodeStr = arg.QueryString.Get("hashcode");
             int userHashcode = 0;
@@ -536,11 +545,10 @@ namespace ScubaDiver
                     return QuickError("Parameter 'hashcode_fallback' was 'true' but the hashcode argument was missing or not an int");
                 }
             }
-            if (pinningRequested)
-            {
-                if (_freezer == null)
-                    return QuickError("Pinning requested but Freezer/Offensive GC was not initialized.");
-            }
+            // Every object returned is pinned, whether or not the client asked for it: an unpinned address can be
+            // freed and reused at any moment.
+            if (_offensiveGcInitError != null)
+                return QuickError("Can't pin objects: the offensive GC failed to initialize: " + _offensiveGcInitError.Message);
 
             try
             {
@@ -575,11 +583,8 @@ namespace ScubaDiver
                 }
                 Rtti.TypeInfo typeInfo = matchingType.TypeInfo;
 
-                ulong pinningAddress = objAddr;
-                if (pinningRequested)
-                {
-                    pinningAddress = _freezer.Pin(objAddr);
-                }
+                ProtectFromDeletion(typeInfo, (nuint)xoredVftable);
+                _freezer.Pin(objAddr);
 
                 ObjectDump od = new ObjectDump()
                 {
@@ -594,6 +599,19 @@ namespace ScubaDiver
             {
                 return QuickError("Failed Getting the object for the user. Error: " + e.Message);
             }
+        }
+
+        /// <summary>
+        /// Makes sure pinned instances of <paramref name="typeInfo"/> survive their owner deleting them: `free` hooks
+        /// in every module (including modules loaded since the diver started) and hooks on the type's destructors.
+        /// </summary>
+        private void ProtectFromDeletion(Rtti.TypeInfo typeInfo, nuint xoredVftable)
+        {
+            List<UndecoratedModule> allModules = _typesManager.GetUndecoratedModules();
+            _offensiveGC.HookFreeFuncsInAllModules(allModules);
+            UndecoratedModule typeModule = allModules.FirstOrDefault(m => m.Name == typeInfo.ModuleName);
+            if (typeModule != null)
+                _offensiveGC.ProtectDtorsOf(typeModule, typeInfo, xoredVftable);
         }
 
         protected override string MakeCreateObjectResponse(ScubaDiverMessage arg)
