@@ -1,13 +1,14 @@
 ; AVX2 variant of ScanKernel (see ScanKernel_x64.asm for the contract and the no-plaintext rule).
 ;
-; Adds a pre-filter on four slots at a time. Every masked vftable (vftable ^ key) agrees on some bits - the
-; high bits, since vftables live in a few DLL address ranges, and the alignment bits. XOR keeps bit positions, so
-; the masked set shares them too; the caller finds them from the masked values alone:
-;   +56  filterMask   bits on which every masked vftable agrees
-;   +64  filterValue  their common value
-; A block of four slots goes to the hash probe only if one of them has (slot ^ key) & filterMask == filterValue.
-; Ordinary heap data (small numbers, text, heap pointers) almost never passes, so the unpredictable probe branch
-; mostly disappears. Slots are still masked straight from memory (`vpxor ymm, ymm, [mem]`).
+; Adds a quick rejection test, four slots at a time, before the hash table lookup. The lookup is the slow part
+; of the scan, and almost no memory holds a vftable. All the vftables we look for share many bits (they sit in a
+; few DLL address ranges, so their high bits match, and they are 8-aligned); XOR with maskKey keeps bit positions,
+; so all masked vftables share those bits too. The caller computes them from the masked values alone:
+;   +56  prefilterMask    the bits on which all masked vftables agree
+;   +64  prefilterValue   their common value
+; A slot whose (slot ^ maskKey) & prefilterMask differs from prefilterValue cannot be one of the vftables. A block
+; of four slots goes to the hash table lookup only if one of its slots passes. Ordinary heap data (small numbers,
+; text, heap pointers) almost never does. Slots are still masked straight from memory (`vpxor ymm, ymm, [mem]`).
 ;
 ; Leaf function: only volatile registers (rax, rcx, rdx, r8-r11, ymm0-ymm5), no stack.
 ; Blocks are 32-byte aligned, so a block never crosses a page: unaligned starts and the tail go through the
@@ -16,14 +17,14 @@
 .code
 
 ScanKernelAvx2 PROC
-        mov     r9,  [rcx]              ; cur
-        mov     r8,  [rcx+16]           ; table
-        mov     r11, [rcx+40]           ; hitsCur
-        vpbroadcastq ymm5, qword ptr [rcx+32]   ; key
-        vpbroadcastq ymm4, qword ptr [rcx+56]   ; filterMask
-        vpbroadcastq ymm3, qword ptr [rcx+64]   ; filterValue
+        mov     r9,  [rcx]              ; currentAddress
+        mov     r8,  [rcx+16]           ; hashTable
+        mov     r11, [rcx+40]           ; nextHitRecord
+        vpbroadcastq ymm5, qword ptr [rcx+32]   ; maskKey
+        vpbroadcastq ymm4, qword ptr [rcx+56]   ; prefilterMask
+        vpbroadcastq ymm3, qword ptr [rcx+64]   ; prefilterValue
 block:
-        mov     r10, [rcx+8]            ; end
+        mov     r10, [rcx+8]            ; endAddress
         test    r9, 31
         jnz     align_start
         lea     rax, [r9+32]

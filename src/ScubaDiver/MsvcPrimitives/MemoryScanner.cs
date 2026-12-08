@@ -14,10 +14,11 @@ using ScubaDiver.Rtti;
 
 namespace ScubaDiver
 {
-    public unsafe class MemoryScanner
+    public unsafe class MemoryScanner : IDisposable
     {
         public HANDLE _processHandle;
         private bool _is32Bit;
+        private readonly ManagedHeapRanges _managedHeapRanges;
 
         public MemoryScanner()
         {
@@ -29,7 +30,16 @@ namespace ScubaDiver
             PInvoke.IsWow64Process(_processHandle, &is32Bit);
             _is32Bit = is32Bit;
 
-            _ = ManagedHeapRanges.Instance;
+            // Created here rather than at the first scan: it learns about GC heap segments from runtime events,
+            // so it has to be listening before the GC creates them.
+            _managedHeapRanges = new ManagedHeapRanges();
+        }
+
+        public void Dispose()
+        {
+            // Unsubscribes from the runtime's GC events. The diver's runtime stays loaded in the target after the
+            // diver exits, so the listener would otherwise keep running for the life of the process.
+            _managedHeapRanges.Dispose();
         }
 
         private MemoryRegionInfo[] ScanRegionInfoCore()
@@ -67,34 +77,48 @@ namespace ScubaDiver
         }
 
         //
-        // Self-inflicted phantoms
-        //
-        // The scan runs inside the target, so any copy of a vftable pointer the diver writes to memory is found by
-        // the scan and reported as an instance ("phantom"). Copying regions into scratch buffers, a stack slot
-        // holding the value just read, or a managed object holding a vftable address all did this.
-        // So the scan never handles a raw vftable address:
-        //  * The vftables arrive xored (xorMask) and are re-masked with a fresh random key per scan
-        //    (xored ^ (xorMask ^ key) == vftable ^ key) into a native hash set the scan kernel reads.
-        //  * The kernel (ScanKernel_*.asm in MsvcOffensiveGcHelper) reads memory in place - no copies - and masks each
-        //    slot straight from memory (`xor reg, [mem]`), so the raw value never even reaches a register. It only
-        //    writes hit records: { slot address, set index }.
-        //  * The diver's own .NET heap is skipped: native objects never live there, and the diver's managed objects
-        //    (e.g. parsed export tables) may hold vftable addresses that the diver did not pass through the scanner.
-        // Each hit is re-checked once the scan is over, with the same kernel, to drop objects freed mid-scan.
+        // The scan runs inside the target, so it must never write a raw vftable address anywhere: any such copy would
+        // be found by the scan itself and reported as an object that doesn't exist.
+        //  * Vftables are passed to the native kernel only masked (vftable ^ key, with a fresh random key per scan).
+        //  * The kernel (ScanKernel_*.asm in MsvcOffensiveGcHelper) reads memory in place and masks each slot straight
+        //    from memory, then compares masked values, so a raw vftable never appears in a register or in memory.
+        //  * The diver's own .NET heap is skipped: native objects never live there, but the diver's managed objects
+        //    can hold vftable addresses (e.g. parsed export tables).
+        //  * Each hit is re-checked after the scan, to drop objects freed while the scan was running.
         //
 
+        /// <summary>
+        /// Input and output of one native scan call. The layout is shared with SCAN_STATE in InPlaceScan.cpp and with
+        /// the field offsets in ScanKernel_*.asm; keep all three in sync.
+        /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         private struct ScanState
         {
-            public nuint Cur;
-            public nuint End;
-            public nuint Table;
-            public nuint TableMask;
-            public nuint Key;
-            public nuint HitsCur;
-            public nuint HitsEnd;
-            public nuint FilterMask;   // AVX2 pre-filter (x64): bits every masked vftable agrees on; 0 = no filter
-            public nuint FilterValue;
+            /// <summary>Address of the next slot to scan. The kernel advances it and writes it back on return.</summary>
+            public nuint CurrentAddress;
+            /// <summary>End (exclusive) of the range to scan.</summary>
+            public nuint EndAddress;
+            /// <summary>The masked vftables, as a hash set (see <see cref="MaskedVftableSet"/>).</summary>
+            public nuint HashTable;
+            /// <summary>Hash table size minus one (the size is a power of two).</summary>
+            public nuint HashTableMask;
+            /// <summary>This scan's random key. Table entries hold vftable ^ key.</summary>
+            public nuint MaskKey;
+            /// <summary>Where the kernel writes the next hit record ({ slot address, hash table index }).</summary>
+            public nuint NextHitRecord;
+            /// <summary>End of the hit record buffer. The kernel returns early when it is full.</summary>
+            public nuint HitRecordsEnd;
+            /// <summary>
+            /// Quick rejection test used by the AVX2 kernel (x64 only; 0 disables it). Checking the hash table for
+            /// every slot is the slow part of the scan, and almost no memory holds a vftable. All the vftables we look
+            /// for share many bits (they sit in a few DLL address ranges, so their high bits match, and they are
+            /// 8-aligned). XOR with the key keeps bit positions, so all masked vftables share the same bits too.
+            /// PrefilterMask selects those bits and PrefilterValue is their common value: a slot whose masked
+            /// value differs on them cannot be one of the vftables, and is skipped without a hash table lookup.
+            /// </summary>
+            public nuint PrefilterMask;
+            /// <summary>See <see cref="PrefilterMask"/>.</summary>
+            public nuint PrefilterValue;
         }
 
         [DllImport("MsvcOffensiveGcHelper.dll", EntryPoint = "ScanInPlace", CallingConvention = CallingConvention.Cdecl)]
@@ -102,61 +126,71 @@ namespace ScubaDiver
 
         private const int HitBufferRecords = 256;
 
-        /// <summary>A masked vftable set for one scan: the native hash set and, per slot, the caller's xored value.</summary>
+        /// <summary>
+        /// The vftables of one scan, masked with a fresh random key, in a native hash set that the scan kernel reads.
+        ///
+        /// Hash set layout: an array of pointer-sized entries whose size is a power of two, at most a quarter full.
+        /// Each entry is a masked vftable (vftable ^ key), or 0 for an empty entry. A masked value is stored at index
+        /// (maskedValue >> alignmentBits) & HashTableMask, or at the next free index after it (linear probing).
+        /// alignmentBits (3 on x64, 2 on x86) drops the low bits, which are the same for every vftable because
+        /// vftables are pointer-aligned. The assembly kernels compute the same index to look a value up, so any
+        /// change to this layout must be made in ScanKernel_*.asm too.
+        /// </summary>
         private sealed class MaskedVftableSet : IDisposable
         {
-            public nuint* Table;
-            public nuint TableMask;
-            public nuint Key;
-            public nuint FilterMask;
-            public nuint FilterValue;
-            public nuint[] XoredBySlot;
+            public nuint* HashTable;
+            public nuint HashTableMask;
+            public nuint MaskKey;
+            public nuint PrefilterMask;
+            public nuint PrefilterValue;
+            /// <summary>For each hash table index, the caller's xored vftable stored there.</summary>
+            public nuint[] XoredVftableByIndex;
 
             public MaskedVftableSet(IReadOnlyCollection<nuint> xoredVftables, nuint xorMask, bool is32Bit)
             {
                 int size = 16;
                 while (size < xoredVftables.Count * 4)
                     size *= 2;
-                TableMask = (nuint)(size - 1);
-                int shift = is32Bit ? 2 : 3; // must match the kernel's hash
-                Table = (nuint*)NativeMemory.AllocZeroed((nuint)size, (nuint)sizeof(nuint));
-                XoredBySlot = new nuint[size];
+                HashTableMask = (nuint)(size - 1);
+                int alignmentBits = is32Bit ? 2 : 3;
+                HashTable = (nuint*)NativeMemory.AllocZeroed((nuint)size, (nuint)sizeof(nuint));
+                XoredVftableByIndex = new nuint[size];
                 while (true)
                 {
-                    Key = NewKey(is32Bit);
+                    MaskKey = NewKey(is32Bit);
                     // xored ^ (xorMask ^ key) == vftable ^ key: the raw vftable is never computed.
-                    nuint remask = xorMask ^ Key;
+                    nuint remask = xorMask ^ MaskKey;
                     bool ok = true;
                     foreach (nuint xored in xoredVftables)
                     {
                         nuint masked = xored ^ remask;
-                        if (masked == 0) { ok = false; break; } // 0 marks empty slots; pick another key
-                        nuint slot = (masked >> shift) & TableMask;
-                        while (Table[slot] != 0 && Table[slot] != masked)
-                            slot = (slot + 1) & TableMask;
-                        Table[slot] = masked;
-                        XoredBySlot[slot] = xored;
+                        if (masked == 0) { ok = false; break; } // 0 marks empty entries; pick another key
+                        nuint index = (masked >> alignmentBits) & HashTableMask;
+                        while (HashTable[index] != 0 && HashTable[index] != masked)
+                            index = (index + 1) & HashTableMask;
+                        HashTable[index] = masked;
+                        XoredVftableByIndex[index] = xored;
                     }
                     if (ok)
                         break;
-                    new Span<nuint>(Table, size).Clear();
-                    Array.Clear(XoredBySlot);
+                    new Span<nuint>(HashTable, size).Clear();
+                    Array.Clear(XoredVftableByIndex);
                 }
 
-                // Pre-filter for the AVX2 kernel: the bits on which all masked vftables agree, found from the
-                // masked values only. A slot can be a hit only if its masked value has the same bits there.
+                // The AVX2 kernel's quick rejection test (see ScanState.PrefilterMask): the bits on which all masked
+                // vftables agree, and their common value. Computed from the masked values only.
                 if (!is32Bit)
                 {
-                    nuint first = 0, agree = ~(nuint)0;
+                    nuint first = 0, agreeingBits = ~(nuint)0;
                     bool any = false;
                     for (int i = 0; i < size; i++)
                     {
-                        if (Table[i] == 0) continue;
-                        if (!any) { first = Table[i]; any = true; }
-                        agree &= ~(Table[i] ^ first);
+                        if (HashTable[i] == 0) continue;
+                        if (!any) { first = HashTable[i]; any = true; }
+                        agreeingBits &= ~(HashTable[i] ^ first);
                     }
-                    FilterMask = any ? agree : 0;
-                    FilterValue = first & FilterMask;
+                    PrefilterMask = any ? agreeingBits : 0;
+                    PrefilterValue = first & PrefilterMask;
                 }
             }
 
@@ -171,31 +205,31 @@ namespace ScubaDiver
             /// <summary>Scans [start, end) in place, reporting each hit as (address, xored vftable).</summary>
             public void Scan(nuint start, nuint end, Action<ulong, nuint> onHit)
             {
-                nuint* hits = stackalloc nuint[HitBufferRecords * 2];
+                nuint* hitRecords = stackalloc nuint[HitBufferRecords * 2];
                 ScanState state = new()
                 {
-                    Cur = start, End = end, Table = (nuint)Table, TableMask = TableMask, Key = Key,
-                    HitsCur = (nuint)hits, HitsEnd = (nuint)(hits + HitBufferRecords * 2),
-                    FilterMask = FilterMask, FilterValue = FilterValue,
+                    CurrentAddress = start, EndAddress = end,
+                    HashTable = (nuint)HashTable, HashTableMask = HashTableMask, MaskKey = MaskKey,
+                    NextHitRecord = (nuint)hitRecords, HitRecordsEnd = (nuint)(hitRecords + HitBufferRecords * 2),
+                    PrefilterMask = PrefilterMask, PrefilterValue = PrefilterValue,
                 };
                 while (true)
                 {
-                    int rc = ScanInPlace(&state);
-                    for (nuint* record = hits; record < (nuint*)state.HitsCur; record += 2)
-                        onHit(record[0], XoredBySlot[(int)record[1]]);
-                    state.HitsCur = (nuint)hits;
-                    if (rc != 1)
+                    int result = ScanInPlace(&state);
+                    for (nuint* record = hitRecords; record < (nuint*)state.NextHitRecord; record += 2)
+                        onHit(record[0], XoredVftableByIndex[(int)record[1]]);
+                    state.NextHitRecord = (nuint)hitRecords;
+                    if (result != 1) // 1: the hit record buffer was full, continue from CurrentAddress
                         break;
                 }
             }
 
-
             public void Dispose()
             {
-                if (Table != null)
+                if (HashTable != null)
                 {
-                    NativeMemory.Free(Table);
-                    Table = null;
+                    NativeMemory.Free(HashTable);
+                    HashTable = null;
                 }
             }
         }
@@ -252,8 +286,8 @@ namespace ScubaDiver
             if (xoredList.Count == 0)
                 return new Dictionary<ulong, IReadOnlyCollection<ulong>>();
 
-            ManagedHeapRanges.Instance.Probe();
-            RangeSet managedHeap = new(ManagedHeapRanges.Instance.Ranges);
+            _managedHeapRanges.Probe();
+            RangeSet managedHeap = new(_managedHeapRanges.Ranges);
             nuint slotSize = _is32Bit ? 4u : 8u;
 
             using MaskedVftableSet set = new(xoredList, xorMask, _is32Bit);
@@ -268,7 +302,7 @@ namespace ScubaDiver
             });
 
             // Re-check every hit with the kernel: objects freed or overwritten during the scan no longer match.
-            managedHeap = new(ManagedHeapRanges.Instance.Ranges); // include segments created during the scan
+            managedHeap = new(_managedHeapRanges.Ranges); // include segments created during the scan
             int inManagedHeap = 0, stale = 0;
             Dictionary<ulong, IReadOnlyCollection<ulong>> filtered = new();
             foreach (var kvp in results)
@@ -326,19 +360,17 @@ namespace ScubaDiver
     /// as garbage waiting for a collection, so the instance scan must skip these ranges.
     /// Segments that exist when tracking starts are found by probing objects in each heap (SOH, LOH, POH); segments
     /// the GC creates or frees later are tracked through the runtime's own GC events.
+    /// Owned by <see cref="MemoryScanner"/>, which disposes it (disposing an EventListener unsubscribes it).
     /// </summary>
     internal sealed unsafe class ManagedHeapRanges : System.Diagnostics.Tracing.EventListener
     {
         private const string RuntimeEventSource = "Microsoft-Windows-DotNETRuntime";
         private const System.Diagnostics.Tracing.EventKeywords GcKeyword = (System.Diagnostics.Tracing.EventKeywords)0x1;
 
-        private static readonly Lazy<ManagedHeapRanges> _instance = new(() => new ManagedHeapRanges());
-        public static ManagedHeapRanges Instance => _instance.Value;
-
         // Allocation (reservation) base -> end, for every segment reservation seen.
         private readonly ConcurrentDictionary<ulong, ulong> _reservations = new();
 
-        private ManagedHeapRanges()
+        public ManagedHeapRanges()
         {
             Probe();
         }

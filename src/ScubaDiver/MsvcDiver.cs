@@ -1008,6 +1008,7 @@ namespace ScubaDiver
 
         public override void Dispose()
         {
+            _typesManager?.Dispose();
         }
 
         protected override ulong ResolveInstanceAddress(object instance)

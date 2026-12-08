@@ -69,6 +69,7 @@ namespace ScubaDiver
                 {
                     _msvcInstance.Start();
                     _msvcInstance.WaitForExit();
+                    _msvcInstance.Dispose();
                 });
 #endif
                 IRequestsListener listener = RnetRequestsListenerFactory.Create(port, reverseProxy);
