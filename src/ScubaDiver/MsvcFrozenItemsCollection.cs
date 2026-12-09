@@ -23,12 +23,11 @@ namespace ScubaDiver
         /// <summary>
         /// Pins an object of type <paramref name="type"/>: it survives its owner deleting it.
         /// </summary>
-        /// <param name="xoredVftable">The object's vftable address, XORed with <see cref="FirstClassTypeInfo.XorMask"/>.</param>
-        public ulong Pin(ulong objAddress, TypeInfo type, nuint xoredVftable)
+        public ulong Pin(ulong objAddress, TypeInfo type)
         {
             // Outside the lock: installing hooks must not wait on a target thread that is inside one of our
             // destructor hooks, waiting for this lock.
-            ProtectFromDeletion(type, xoredVftable);
+            ProtectFromDeletion(type);
             lock (_lock)
             {
                 _frozenItemsToDestructors.Add(objAddress, new List<TypeInfo>());
@@ -43,13 +42,13 @@ namespace ScubaDiver
         /// Makes sure pinned instances of <paramref name="type"/> survive their owner deleting them: `free` hooks
         /// in every module (including modules loaded since the diver started) and hooks on the type's destructors.
         /// </summary>
-        private void ProtectFromDeletion(TypeInfo type, nuint xoredVftable)
+        private void ProtectFromDeletion(TypeInfo type)
         {
             List<UndecoratedModule> allModules = _typesManager.GetUndecoratedModules();
             _gc.HookFreeFuncsInAllModules(allModules);
             UndecoratedModule typeModule = allModules.FirstOrDefault(m => m.Name == type.ModuleName);
             if (typeModule != null)
-                _gc.ProtectDtorsOf(typeModule, type, xoredVftable);
+                _gc.ProtectDtorsOf(typeModule, type);
         }
 
         public bool IsFrozen(ulong objAddress)

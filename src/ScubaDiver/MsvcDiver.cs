@@ -581,7 +581,7 @@ namespace ScubaDiver
                 }
                 Rtti.TypeInfo typeInfo = matchingType.TypeInfo;
 
-                _freezer.Pin(objAddr, typeInfo, (nuint)xoredVftable);
+                _freezer.Pin(objAddr, typeInfo);
 
                 ObjectDump od = new ObjectDump()
                 {
