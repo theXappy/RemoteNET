@@ -56,6 +56,9 @@ namespace ScubaDiver
                 Logger.Debug($"[MsvcDiver] Offensive GC init failed, pinning will fail: {e}");
             }
 
+            // Drops the hooks of clients that went away without unhooking (e.g. a killed rnet-trace).
+            System.Threading.Tasks.Task.Run(CallbacksEndpointsMonitor);
+
             base.Start();
         }
 
@@ -1010,6 +1013,7 @@ namespace ScubaDiver
 
         public override void Dispose()
         {
+            _monitorEndpoints = false;
             _typesManager?.Dispose();
         }
 

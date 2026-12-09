@@ -83,19 +83,7 @@ namespace ScubaDiver
             {
                 Thread.Sleep(TimeSpan.FromSeconds(1));
                 IPEndPoint endpoint;
-                foreach (var registeredMethodHookInfo in _remoteHooks)
-                {
-                    endpoint = registeredMethodHookInfo.Value.Endpoint;
-                    ReverseCommunicator reverseCommunicator = new(endpoint);
-                    //Logger.Debug($"[DotNetDiver] Checking if callback client at {endpoint} is alive. Token = {registeredMethodHookInfo.Key}. Type = Method Hook");
-                    bool alive = reverseCommunicator.CheckIfAlive();
-                    //Logger.Debug($"[DotNetDiver] Callback client at {endpoint} (Token = {registeredMethodHookInfo.Key}) is alive = {alive}");
-                    if (!alive)
-                    {
-                        Logger.Debug($"[DotNetDiver] Dead Callback client at {endpoint} (Token = {registeredMethodHookInfo.Key}) DROPPED!");
-                        _remoteHooks.TryRemove(registeredMethodHookInfo.Key, out _);
-                    }
-                }
+                DropHooksOfDeadClients();
                 foreach (var registeredEventHandlerInfo in _remoteEventHandler)
                 {
                     endpoint = registeredEventHandlerInfo.Value.Endpoint;

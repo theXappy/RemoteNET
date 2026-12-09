@@ -30,6 +30,9 @@ namespace ScubaDiver
         protected bool _monitorEndpoints = true;
         private int _nextAvailableCallbackToken;
         protected readonly ConcurrentDictionary<int, RegisteredManagedMethodHookInfo> _remoteHooks;
+        // Hook clients that stopped answering. Their hooks call the original function right away until the
+        // endpoints monitor uninstalls them (reaching a dead client takes seconds per call).
+        private readonly ConcurrentDictionary<IPEndPoint, bool> _deadHookClients = new();
         protected readonly HookingCenter _hookingCenter;
 
         public DiverBase(IRequestsListener listener)
@@ -89,20 +92,32 @@ namespace ScubaDiver
             while (_monitorEndpoints)
             {
                 Thread.Sleep(TimeSpan.FromSeconds(1));
-                IPEndPoint endpoint;
-                foreach (var registeredMethodHookInfo in _remoteHooks)
+                DropHooksOfDeadClients();
+            }
+        }
+
+        /// <summary>
+        /// Uninstalls the hooks of clients that went away without unhooking (e.g. a killed rnet-trace). Without
+        /// this, every later call to a hooked function would still try to reach the dead client.
+        /// Each client is checked once, however many hooks it has.
+        /// </summary>
+        protected void DropHooksOfDeadClients()
+        {
+            foreach (IPEndPoint endpoint in _remoteHooks.Values.Select(h => h.Endpoint).Distinct().ToList())
+            {
+                bool alive = !_deadHookClients.ContainsKey(endpoint) && new ReverseCommunicator(endpoint).CheckIfAlive();
+                if (alive)
+                    continue;
+
+                List<int> tokens = _remoteHooks.Where(kvp => kvp.Value.Endpoint.Equals(endpoint)).Select(kvp => kvp.Key).ToList();
+                Logger.Debug($"[DiverBase] Hook client at {endpoint} is gone. Removing its {tokens.Count} hooks.");
+                foreach (int token in tokens)
                 {
-                    endpoint = registeredMethodHookInfo.Value.Endpoint;
-                    ReverseCommunicator reverseCommunicator = new(endpoint);
-                    //Logger.Debug($"[DiverBase] Checking if callback client at {endpoint} is alive. Token = {registeredMethodHookInfo.Key}. Type = Method Hook");
-                    bool alive = reverseCommunicator.CheckIfAlive();
-                    //Logger.Debug($"[DiverBase] Callback client at {endpoint} (Token = {registeredMethodHookInfo.Key}) is alive = {alive}");
-                    if (!alive)
-                    {
-                        Logger.Debug($"[DiverBase] Dead Callback client at {endpoint} (Token = {registeredMethodHookInfo.Key}) DROPPED!");
-                        _remoteHooks.TryRemove(registeredMethodHookInfo.Key, out _);
-                    }
+                    if (_remoteHooks.TryRemove(token, out RegisteredManagedMethodHookInfo info))
+                        _hookingCenter.UnregisterHookAndUninstall(info.UniqueHookId, token);
                 }
+                // A later client may get the same port.
+                _deadHookClients.TryRemove(endpoint, out _);
             }
         }
 
@@ -277,8 +292,26 @@ namespace ScubaDiver
                 parameters[0] = obj;
                 Array.Copy(args, 0, parameters, 1, args.Length);
 
+                // The client is gone and its hooks are about to be removed: behave as if the function wasn't hooked.
+                if (_deadHookClients.ContainsKey(endpoint))
+                    return true;
+
                 // Shift control to remote hook (Other process)
-                HookResponse res = InvokeHookCallback(endpoint, token, new StackTrace().ToString(), retValue, parameters: parameters);
+                HookResponse res;
+                try
+                {
+                    res = InvokeHookCallback(endpoint, token, new StackTrace().ToString(), retValue, parameters: parameters);
+                }
+                catch (Exception ex)
+                {
+                    // Let the target's function run as if it wasn't hooked.
+                    Logger.Debug($"[DiverBase] Hook callback for token {token} failed, calling the original. Error: {ex}");
+                    // If the client can't be connected to at all (e.g. it was killed without unhooking), skip it from
+                    // now on instead of waiting for every call to fail.
+                    if (IsConnectionFailure(ex))
+                        _deadHookClients[endpoint] = true;
+                    return true;
+                }
 
                 // Remote hook returned, examine its return value.
                 bool skipOriginal = res.SkipOriginal;
@@ -332,6 +365,18 @@ namespace ScubaDiver
 
             EventRegistrationResults erResults = new() { Token = token };
             return JsonConvert.SerializeObject(erResults);
+        }
+
+        private static bool IsConnectionFailure(Exception ex)
+        {
+            for (Exception e = ex; e != null; e = e.InnerException)
+            {
+                if (e is System.Net.Sockets.SocketException || e is System.Net.Http.HttpRequestException)
+                    return true;
+                if (e is AggregateException ae && ae.InnerExceptions.Any(IsConnectionFailure))
+                    return true;
+            }
+            return false;
         }
 
         private string GenerateHookId(FunctionHookRequest req)
