@@ -53,6 +53,7 @@ namespace ScubaDiver.Demangle.Demangle
                     case Domain.UnsignedInt:
                         switch (primitive.ByteSize)
                         {
+                            case 1: sb.Append("uint8_t"); break;
                             case 2: sb.Append("uint16_t"); break;
                             case 4: sb.Append("uint32_t"); break;
                             case 8: sb.Append("uint64_t"); break;
@@ -69,7 +70,8 @@ namespace ScubaDiver.Demangle.Demangle
                     case Domain.Character | Domain.UnsignedInt:
                         switch (primitive.ByteSize)
                         {
-                            case 1: sb.Append("char"); break;
+                            // `unsigned char`: a byte, not a character. `unsigned char*` is usually a binary buffer.
+                            case 1: sb.Append("uint8_t"); break;
                             default: throw new NotImplementedException();
                         }
                         break;

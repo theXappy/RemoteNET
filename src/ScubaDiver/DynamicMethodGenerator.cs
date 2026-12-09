@@ -354,8 +354,10 @@ public static class DetoursMethodGenerator
             {
                 if (arg != 0)
                 {
-                    string cString = Marshal.PtrToStringAnsi(new IntPtr((long)arg));
-                    valueToAssign = new CharStar(arg, cString);
+                    // Only the address: a `char*` is often a binary buffer rather than a string, so reading it as a
+                    // NUL-terminated string here would show garbage, or run into unmapped memory and kill the target.
+                    // The client reads the bytes, or the string, when asked to.
+                    valueToAssign = new CharStar(arg, null);
                 }
                 else
                 {

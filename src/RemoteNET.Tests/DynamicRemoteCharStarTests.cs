@@ -82,12 +82,12 @@ namespace RemoteNET.Tests
         [Test]
         public void TestToStringConversion()
         {
-            string initialString = "Hello, world!";
-            dynamic proxy = new DynamicRemoteCharStar(null, 0x100, initialString);
+            // No string read yet (and no app to read with): ToString must not read the target's memory,
+            // because a `char*` is often a binary buffer.
+            dynamic proxy = new DynamicRemoteCharStar(null, 0x100, null);
 
-            // Explicit conversion from DynamicRemoteCharStar to string
             string convertedString = proxy.ToString();
-            Assert.That(convertedString, Is.EqualTo("Hello, world!"));
+            Assert.That(convertedString, Is.EqualTo("char* 0x0000000000000100"));
         }
     }
 }

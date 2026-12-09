@@ -204,7 +204,17 @@ namespace ScubaDiver
             });
 
             if (methodToHook == null)
-                throw new Exception($"No matches for {methodName} in type {targetType}");
+            {
+                string wanted = string.Join(", ", request.ParametersTypeFullNames ?? new List<string>());
+                string candidates = string.Join(" | ", overloadsUndecFuncs.Select(m =>
+                {
+                    bool isStatic = m is UndecoratedExportedFunc ef && ef.IsStatic;
+                    var a = m.ArgTypes ?? new string[0];
+                    if (!isStatic) a = a.Skip(1).ToArray();
+                    return string.Join(", ", a);
+                }));
+                throw new Exception($"No matches for {methodName}({wanted}) in type {targetType}. Candidate overloads: [{candidates}]");
+            }
 
             Logger.Debug("[MsvcDiver] Hook Method - Resolved Method");
             Logger.Debug($"[MsvcDiver] Hooking function {methodName}...");

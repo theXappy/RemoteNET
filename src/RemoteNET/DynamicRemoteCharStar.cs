@@ -7,18 +7,51 @@ using System.Reflection;
 
 namespace RemoteNET;
 
-[DebuggerDisplay("Dynamic Proxy of char* { Value: " + nameof(_innerString) + "}")]
+[DebuggerDisplay("Dynamic Proxy of char* at {Address}")]
 public class DynamicRemoteCharStar : DynamicObject
 {
     private readonly ManagedRemoteApp _app;
     public ulong Address { get; set; }
-    private string _innerString;
+    private string _cachedString;
 
+    /// <summary>
+    /// A `char*` from the target. It's often a binary buffer rather than a string, so nothing is read until asked:
+    /// <see cref="ReadBytes"/> for raw bytes, <see cref="ReadString"/> (or converting to `string`, or a string member
+    /// like `.Length`) to read it as a NUL-terminated string.
+    /// </summary>
     public DynamicRemoteCharStar(ManagedRemoteApp app, ulong address, string initialValue)
     {
         _app = app;
         Address = address;
-        _innerString = initialValue;
+        _cachedString = initialValue;
+    }
+
+    private string _innerString => _cachedString ??= ReadString();
+
+    /// <summary>
+    /// Reads the target memory as a NUL-terminated ANSI string, at most <paramref name="maxBytes"/> bytes.
+    /// Reads one memory page at a time and stops at the first NUL, so it never reads past the page holding the NUL.
+    /// The address must point at readable memory: reading a bad address kills the target.
+    /// </summary>
+    public string ReadString(int maxBytes = 4096)
+    {
+        const int PageSize = 0x1000;
+        var bytes = new System.Collections.Generic.List<byte>();
+        ulong current = Address;
+        while (bytes.Count < maxBytes)
+        {
+            int chunk = (int)Math.Min(PageSize - (current % PageSize), (ulong)(maxBytes - bytes.Count));
+            byte[] buffer = _app.Marshal.Read(new IntPtr((long)current), chunk);
+            int nul = Array.IndexOf(buffer, (byte)0);
+            if (nul >= 0)
+            {
+                bytes.AddRange(buffer.Take(nul));
+                break;
+            }
+            bytes.AddRange(buffer);
+            current += (ulong)chunk;
+        }
+        return System.Text.Encoding.Default.GetString(bytes.ToArray());
     }
 
     public byte[] ReadBytes(int num)
@@ -108,7 +141,8 @@ public class DynamicRemoteCharStar : DynamicObject
 
     public override string ToString()
     {
-        return _innerString.ToString() + $" (Address: 0x{Address:X16})";
+        // Doesn't read the memory: tools print every argument, and a `char*` is often a binary buffer.
+        return $"char* 0x{Address:X16}";
     }
 
     public override int GetHashCode()
@@ -120,7 +154,7 @@ public class DynamicRemoteCharStar : DynamicObject
     public override bool Equals(object obj)
     {
         if (obj is DynamicRemoteCharStar drcs)
-            return drcs._innerString == _innerString;
+            return drcs.Address == Address;
         return _innerString.Equals(obj);
     }
     #endregion
