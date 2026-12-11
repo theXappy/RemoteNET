@@ -1,6 +1,7 @@
 ﻿using ScubaDiver.Rtti;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ScubaDiver
 {
@@ -11,16 +12,23 @@ namespace ScubaDiver
         private Dictionary<ulong, List<TypeInfo>> _frozenItemsToDestructors = new();
 
         MsvcOffensiveGC _gc;
+        MsvcTypesManager _typesManager;
 
-        public MsvcFrozenItemsCollection(MsvcOffensiveGC gc)
+        public MsvcFrozenItemsCollection(MsvcOffensiveGC gc, MsvcTypesManager typesManager)
         {
-            if (gc == null)
-                throw new ArgumentNullException(nameof(gc));
-            _gc = gc;
+            _gc = gc ?? throw new ArgumentNullException(nameof(gc));
+            _typesManager = typesManager ?? throw new ArgumentNullException(nameof(typesManager));
         }
 
-        public ulong Pin(ulong objAddress)
+        /// <summary>
+        /// Pins an object of type <paramref name="type"/>: it survives its owner deleting it.
+        /// </summary>
+        /// <param name="xoredVftable">The object's vftable address, XORed with <see cref="FirstClassTypeInfo.XorMask"/>.</param>
+        public ulong Pin(ulong objAddress, TypeInfo type, nuint xoredVftable)
         {
+            // Outside the lock: installing hooks must not wait on a target thread that is inside one of our
+            // destructor hooks, waiting for this lock.
+            ProtectFromDeletion(type, xoredVftable);
             lock (_lock)
             {
                 _frozenItemsToDestructors.Add(objAddress, new List<TypeInfo>());
@@ -29,6 +37,19 @@ namespace ScubaDiver
 
                 return objAddress;
             }
+        }
+
+        /// <summary>
+        /// Makes sure pinned instances of <paramref name="type"/> survive their owner deleting them: `free` hooks
+        /// in every module (including modules loaded since the diver started) and hooks on the type's destructors.
+        /// </summary>
+        private void ProtectFromDeletion(TypeInfo type, nuint xoredVftable)
+        {
+            List<UndecoratedModule> allModules = _typesManager.GetUndecoratedModules();
+            _gc.HookFreeFuncsInAllModules(allModules);
+            UndecoratedModule typeModule = allModules.FirstOrDefault(m => m.Name == type.ModuleName);
+            if (typeModule != null)
+                _gc.ProtectDtorsOf(typeModule, type, xoredVftable);
         }
 
         public bool IsFrozen(ulong objAddress)

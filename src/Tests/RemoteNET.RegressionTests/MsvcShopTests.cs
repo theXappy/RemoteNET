@@ -29,11 +29,6 @@ namespace RemoteNET.RegressionTests
                 Assert.That(app, Is.InstanceOf<UnmanagedRemoteApp>(), "Connect should return an unmanaged remote app");
                 _app = (UnmanagedRemoteApp)app;
 
-                // Getting a handle to a native object pins it, which needs the diver's "offensive GC"
-                // (operator new/free hooks) running for the module. Same step RemoteNET.Tester exposes as option 18.
-                bool gcStarted = _app.Communicator.StartOffensiveGC(TargetName + ".exe");
-                Assert.That(gcStarted, Is.True, "StartOffensiveGC failed");
-
                 _realObjects = ParseRealObjects(_target.StdoutLines);
                 Assert.That(_realObjects, Is.Not.Empty, "Target did not report its object addresses");
             }
