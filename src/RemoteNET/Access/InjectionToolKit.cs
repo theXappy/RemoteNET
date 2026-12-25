@@ -209,8 +209,14 @@ public class InjectionToolKit
         bool owned = false;
         try
         {
-            try { owned = unpacking.WaitOne(TimeSpan.FromSeconds(15)); }
-            catch (AbandonedMutexException) { owned = true; }
+            try
+            {
+                owned = unpacking.WaitOne(TimeSpan.FromSeconds(15));
+            }
+            catch (AbandonedMutexException)
+            {
+                owned = true;
+            }
             return UnpackKit(target, targetDotNetVer);
         }
         finally
@@ -222,8 +228,16 @@ public class InjectionToolKit
 
     private static readonly Lazy<string> _version = new(() =>
     {
-        byte[][] files = { Resources.ScubaDivers, Resources.Lifeboat, Resources.Injector, Resources.Injector_x64,
-            Resources.UnmanagedAdapterDLL, Resources.UnmanagedAdapterDLL_x64, Resources.InjectableDummy };
+        byte[][] files =
+        {
+            Resources.ScubaDivers,
+            Resources.Lifeboat,
+            Resources.Injector,
+            Resources.Injector_x64,
+            Resources.UnmanagedAdapterDLL,
+            Resources.UnmanagedAdapterDLL_x64,
+            Resources.InjectableDummy,
+        };
         return HashUtils.BufferSHA256(files.SelectMany(f => System.Text.Encoding.ASCII.GetBytes(HashUtils.BufferSHA256(f))).ToArray()).Substring(0, 8).ToLowerInvariant();
     });
 
