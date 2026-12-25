@@ -160,8 +160,11 @@ namespace ScubaDiver.Hooking
 
 
             // Document the `single prefix hook` used so we can remove later
-            _singlePrefixHooks[uniqueId] = myHook;
-            _locksDict.Add(target);
+            lock (_singlePrefixHooks)
+            {
+                _singlePrefixHooks[uniqueId] = myHook;
+                _locksDict.Add(target);
+            }
 
             HarmonyMethod prefix = null;
             HarmonyMethod postfix = null;
@@ -251,20 +254,19 @@ namespace ScubaDiver.Hooking
             }
         }
 
-        public void UnhookAnyHookPosition(MethodBase target)
+        /// <summary>Removes the hook in one position. A hook in the other position stays.</summary>
+        public void Unhook(MethodBase target, HarmonyPatchPosition pos)
         {
-            foreach (HarmonyPatchPosition pos in new[] { HarmonyPatchPosition.Prefix, HarmonyPatchPosition.Postfix })
+            string argsStr = string.Join(";", target.GetParameters().Select(pi => pi.ParameterType.FullName));
+            string methodId = target.DeclaringType.FullName + ":" + argsStr + ":" + target.Name + ":";
+            lock (_singlePrefixHooks)
             {
-                string argsStr = string.Join(";", target.GetParameters().Select(pi => pi.ParameterType.FullName));
-                string uniqueId = target.DeclaringType.FullName + ":" + argsStr + ":" + target.Name + ":" + pos;
-                if (_singlePrefixHooks.TryGetValue(uniqueId, out MethodInfo spHook))
-                {
+                if (_singlePrefixHooks.TryGetValue(methodId + pos, out MethodInfo spHook))
                     _harmony.Unpatch(target, spHook);
-                }
-
-                _singlePrefixHooks.Remove(uniqueId);
-                _actualHooks.TryRemove(uniqueId, out _);
-                _locksDict.Remove(target);
+                _singlePrefixHooks.Remove(methodId + pos);
+                _actualHooks.TryRemove(methodId + pos, out _);
+                if (!_singlePrefixHooks.Keys.Any(id => id.StartsWith(methodId)))
+                    _locksDict.Remove(target);
             }
         }
 
@@ -367,6 +369,7 @@ namespace ScubaDiver.Hooking
         private static bool UnifiedHook_Prefix_1111111000(MethodBase __originalMethod, object __instance, object __0, object __1, object __2, object __3, object __4, object __5, object __6, ref object __result) => SinglePrefixHook(__originalMethod, ref __result, __instance, __0, __1, __2, __3, __4, __5, __6);
         private static bool UnifiedHook_Prefix_1111111000_NoReturn(MethodBase __originalMethod, object __instance, object __0, object __1, object __2, object __3, object __4, object __5, object __6) => SinglePrefixHookNoReturn(__originalMethod, __instance, __0, __1, __2, __3, __4, __5, __6);
         private static bool UnifiedHook_Prefix_1111111100(MethodBase __originalMethod, object __instance, object __0, object __1, object __2, object __3, object __4, object __5, object __6, object __7, ref object __result) => SinglePrefixHook(__originalMethod, ref __result, __instance, __0, __1, __2, __3, __4, __5, __6, __7);
+        private static bool UnifiedHook_Prefix_1111111100_NoReturn(MethodBase __originalMethod, object __instance, object __0, object __1, object __2, object __3, object __4, object __5, object __6, object __7) => SinglePrefixHookNoReturn(__originalMethod, __instance, __0, __1, __2, __3, __4, __5, __6, __7);
         private static bool UnifiedHook_Prefix_1111111110(MethodBase __originalMethod, object __instance, object __0, object __1, object __2, object __3, object __4, object __5, object __6, object __7, object __8, ref object __result) => SinglePrefixHook(__originalMethod, ref __result, __instance, __0, __1, __2, __3, __4, __5, __6, __7, __8);
         private static bool UnifiedHook_Prefix_1111111110_NoReturn(MethodBase __originalMethod, object __instance, object __0, object __1, object __2, object __3, object __4, object __5, object __6, object __7, object __8) => SinglePrefixHookNoReturn(__originalMethod, __instance, __0, __1, __2, __3, __4, __5, __6, __7, __8);
         private static bool UnifiedHook_Prefix_1111111111(MethodBase __originalMethod, object __instance, object __0, object __1, object __2, object __3, object __4, object __5, object __6, object __7, object __8, object __9, ref object __result) => SinglePrefixHook(__originalMethod, ref __result, __instance, __0, __1, __2, __3, __4, __5, __6, __7, __8, __9);

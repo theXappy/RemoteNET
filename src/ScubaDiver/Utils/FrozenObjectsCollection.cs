@@ -1,25 +1,71 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace ScubaDiver;
 
+/// <summary>
+/// Keeps objects at a fixed address. Objects are pinned in small groups, so pinning or releasing one doesn't touch
+/// all the others.
+/// </summary>
 public class FrozenObjectsCollection
 {
-    private object _lock;
-    Dictionary<object, ulong> _frozenObjects;
-    private Task _freezerTask;
-    private ManualResetEvent _unfreezeRequested;
+    private const int GroupSize = 32;
 
-
-    public FrozenObjectsCollection()
+    /// <summary>
+    /// Objects are told apart by reference. Using their own Equals and GetHashCode would run the target's code, and
+    /// mix up different objects that are equal to each other.
+    /// </summary>
+    private sealed class ReferenceComparer : IEqualityComparer<object>
     {
-        _lock = new object();
-        _frozenObjects = new Dictionary<object, ulong>();
-        _freezerTask = null;
-        _unfreezeRequested = null;
+        bool IEqualityComparer<object>.Equals(object x, object y) => ReferenceEquals(x, y);
+        int IEqualityComparer<object>.GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
     }
+
+    private sealed class Group
+    {
+        public object[] Objects = new object[0];
+        public ulong[] Addresses = new ulong[0];
+        private Task _freezer;
+        private ManualResetEvent _unfreeze;
+
+        /// <summary>
+        /// Replaces the group's objects. The new ones are pinned before the old ones are let go, so objects that stay
+        /// in the group don't move.
+        /// </summary>
+        public void Set(object[] objects)
+        {
+            Task newFreezer = null;
+            ManualResetEvent newUnfreeze = null;
+            ulong[] addresses = new ulong[objects.Length];
+            if (objects.Length > 0)
+            {
+                var func = FreezeFuncsFactory.Generate(objects.Length);
+                newUnfreeze = new ManualResetEvent(false);
+                using ManualResetEvent frozen = new ManualResetEvent(false);
+                // The freezer waits for as long as the objects are pinned: don't take a thread pool thread for that
+                newFreezer = Task.Factory.StartNew(() => func(objects, addresses, frozen, newUnfreeze),
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                frozen.WaitOne();
+            }
+
+            _unfreeze?.Set();
+            _freezer?.Wait();
+            _unfreeze?.Dispose();
+
+            _freezer = newFreezer;
+            _unfreeze = newUnfreeze;
+            Objects = objects;
+            Addresses = addresses;
+        }
+    }
+
+    private readonly object _lock = new object();
+    private readonly List<Group> _groups = new List<Group>();
+    private readonly Dictionary<object, (Group Group, ulong Address)> _byObject = new(new ReferenceComparer());
+    private readonly Dictionary<ulong, object> _byAddress = new();
 
     /// <summary>
     /// Return the address where an object is pinned. If the object isn't pinned, false is returned.
@@ -29,46 +75,9 @@ public class FrozenObjectsCollection
     {
         lock (_lock)
         {
-            return _frozenObjects.TryGetValue(o, out addr);
-        }
-    }
-
-    private void PinInternal(object[] newfrozenObjects)
-    {
-        lock (_lock)
-        {
-            if (newfrozenObjects.Length == 0)
-            {
-                UnpinAll();
-                return;
-            }
-
-            ulong[] addresses = new ulong[newfrozenObjects.Length];
-            ManualResetEvent frozenFeedback = new ManualResetEvent(false);
-            ManualResetEvent unfreezeRequested = new ManualResetEvent(false);
-
-            // Call freeze
-            var func = FreezeFuncsFactory.Generate(newfrozenObjects.Length);
-            Task freezerTask = Task.Run(() => func(newfrozenObjects, addresses, frozenFeedback, unfreezeRequested));
-
-            // Wait for the freezer task to signal to us
-            frozenFeedback.WaitOne();
-
-
-            // Dispose of last Freezer
-            _unfreezeRequested?.Set();
-            _freezerTask?.Wait();
-
-            // Save new Task & event
-            _unfreezeRequested = unfreezeRequested;
-            _freezerTask = freezerTask;
-
-            // Now all addresses are set in the array. Re-create dict
-            _frozenObjects.Clear();
-            for (int i = 0; i < newfrozenObjects.Length; i++)
-            {
-                _frozenObjects[newfrozenObjects[i]] = addresses[i];
-            }
+            bool found = _byObject.TryGetValue(o, out var entry);
+            addr = entry.Address;
+            return found;
         }
     }
 
@@ -76,33 +85,28 @@ public class FrozenObjectsCollection
     {
         lock (_lock)
         {
-            if (_frozenObjects.TryGetValue(o, out ulong addr))
-                return addr;
+            if (_byObject.TryGetValue(o, out var entry))
+                return entry.Address;
 
-            // Prepare parameters
-            object[] objs = _frozenObjects.Keys.Concat(new object[] { o }).ToArray();
-            PinInternal(objs);
+            Group group = _groups.FirstOrDefault(g => g.Objects.Length < GroupSize);
+            if (group == null)
+            {
+                group = new Group();
+                _groups.Add(group);
+            }
 
-            return _frozenObjects[o];
+            group.Set(group.Objects.Concat(new[] { o }).ToArray());
+            ulong address = group.Addresses[group.Addresses.Length - 1];
+            _byObject[o] = (group, address);
+            _byAddress[address] = o;
+            return address;
         }
     }
 
     public bool TryGetPinnedObject(ulong addr, out object o)
     {
         lock (_lock)
-        {
-            foreach (var frozenObject in _frozenObjects)
-            {
-                if (frozenObject.Value == addr)
-                {
-                    o = frozenObject.Key;
-                    return true;
-                }
-            }
-
-            o = null;
-            return false;
-        }
+            return _byAddress.TryGetValue(addr, out o);
     }
 
     /// <summary>
@@ -113,18 +117,15 @@ public class FrozenObjectsCollection
     {
         lock (_lock)
         {
-            object[] objs = _frozenObjects
-                .Where(kvp => kvp.Value != objAddress)
-                .Select(kvp => kvp.Key)
-                .ToArray();
-
-            // Making sure that adress was even in the dictionary.
-            // Otherwise, we don't need to re-pin all objects.
-            if (objs.Length == _frozenObjects.Count)
+            if (!_byAddress.TryGetValue(objAddress, out object o))
                 return false;
 
-            PinInternal(objs);
-
+            Group group = _byObject[o].Group;
+            _byObject.Remove(o);
+            _byAddress.Remove(objAddress);
+            group.Set(group.Objects.Where(other => !ReferenceEquals(other, o)).ToArray());
+            if (group.Objects.Length == 0)
+                _groups.Remove(group);
             return true;
         }
     }
@@ -133,13 +134,11 @@ public class FrozenObjectsCollection
     {
         lock (_lock)
         {
-            // Dispose of last Freezer
-            _unfreezeRequested?.Set();
-            _freezerTask?.Wait();
-            _unfreezeRequested = null;
-            _freezerTask = null;
-
-            _frozenObjects.Clear();
+            foreach (Group group in _groups)
+                group.Set(new object[0]);
+            _groups.Clear();
+            _byObject.Clear();
+            _byAddress.Clear();
         }
     }
 }

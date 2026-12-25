@@ -157,6 +157,12 @@ namespace ScubaDiver
 
         protected static DiverError CreateDiverError(Exception ex, string errorOverride = null)
         {
+            // Report what the called method threw, not that reflection was used to call it
+            while (ex is TargetInvocationException && ex.InnerException != null)
+            {
+                ex = ex.InnerException;
+                errorOverride ??= $"{ex.GetType().FullName}: {ex.Message}";
+            }
             string error = errorOverride ?? ex?.Message;
             string stackTrace = ex?.StackTrace ?? (new StackTrace(true)).ToString();
             DiverError errResults = new(error, stackTrace);

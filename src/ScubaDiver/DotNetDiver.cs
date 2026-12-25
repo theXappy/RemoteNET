@@ -645,7 +645,7 @@ namespace ScubaDiver
 
             Action unhookMethod = (Action)(() =>
             {
-                HarmonyWrapper.Instance.UnhookAnyHookPosition(methodInfo);
+                HarmonyWrapper.Instance.Unhook(methodInfo, hookPosition);
             });
             return unhookMethod;
         }
