@@ -255,13 +255,6 @@ namespace ScubaDiver
                     // TODO: Freeze?
                     remoteParams[i] = ObjectOrRemoteAddress.FromToken(nativeObj.Address, nativeObj.TypeInfo.FullTypeName);
                 }
-                else if (parameter is CharStar charStar)
-                {
-                    // TODO: Freeze?
-                    var oora = ObjectOrRemoteAddress.FromToken(charStar.Address, typeof(CharStar).FullName);
-                    oora.EncodedObject = charStar.Value;
-                    remoteParams[i] = oora;
-                }
                 else // Not primitive
                 {
                     Logger.Debug($"Unexpected non native argument to hooked method. Type: {remoteParams[i].GetType().FullName}");
@@ -282,13 +275,6 @@ namespace ScubaDiver
             {
                 // TODO: Freeze?
                 retValueOora = ObjectOrRemoteAddress.FromToken(nativeObj.Address, nativeObj.TypeInfo.FullTypeName);
-            }
-            else if (retValue is CharStar charStar)
-            {
-                // TODO: Freeze?
-                var oora = ObjectOrRemoteAddress.FromToken(charStar.Address, typeof(CharStar).FullName);
-                oora.EncodedObject = charStar.Value;
-                retValueOora = oora;
             }
             else // Not primitive
             {
