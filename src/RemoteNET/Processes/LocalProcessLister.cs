@@ -48,7 +48,10 @@ namespace RemoteNET.Processes
                             : hosted.TryGetValue(process.Id, out string inFrame) ? inFrame : "";
                         started = process.StartTime.ToUniversalTime();
                     }
-                    catch (Exception) { /* Protected, or gone */ }
+                    catch (Exception)
+                    {
+                        // Protected, or gone
+                    }
                     result.Add(new ProcessInfo
                     {
                         Id = process.Id, ParentId = parents.TryGetValue(process.Id, out int parent) ? parent : 0, Name = process.ProcessName,
@@ -101,7 +104,10 @@ namespace RemoteNET.Processes
                     if (ports.Contains((ushort)id))
                         DiverDiscovery.QueryStatus(process, out managed, out native);
                 }
-                catch (Exception) { /* Protected, or gone. What we know so far is still right */ }
+                catch (Exception)
+                {
+                    // Protected, or gone. What we know so far is still right
+                }
                 return new ProcessDetails { Id = id, Runtime = runtime, HasMsvcClasses = msvc, ManagedDiver = managed, NativeDiver = native };
             }
         }

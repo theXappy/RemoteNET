@@ -161,7 +161,13 @@ namespace RemoteNET.Processes
                 return response.Body;
 
             ServerError error = null;
-            try { error = JsonSerializer.Deserialize<ServerError>(response.Body, ServerJson.Options); } catch (JsonException) { }
+            try
+            {
+                error = JsonSerializer.Deserialize<ServerError>(response.Body, ServerJson.Options);
+            }
+            catch (JsonException)
+            {
+            }
             string message = error?.Error ?? $"{Host}:{Port} isn't an rnet-server";
             if (error?.Kind == "memory")
                 throw new AccessViolationException(message);
