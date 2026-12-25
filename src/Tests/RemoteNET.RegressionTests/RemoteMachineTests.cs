@@ -193,8 +193,14 @@ namespace RemoteNET.RegressionTests
             RemoteApp? app = null;
             for (int i = 0; app == null; i++)
             {
-                try { app = RemoteAppFactory.ConnectToDiver("127.0.0.7", (ushort)target.Process.Id, RuntimeType.Unmanaged); }
-                catch (ConnectException) when (i < 40) { Thread.Sleep(250); }
+                try
+                {
+                    app = RemoteAppFactory.ConnectToDiver("127.0.0.7", (ushort)target.Process.Id, RuntimeType.Unmanaged);
+                }
+                catch (ConnectException) when (i < 40)
+                {
+                    Thread.Sleep(250);
+                }
             }
             using (app)
                 Assert.That(app.QueryTypes("*!Shop::Inventory"), Is.Not.Empty);
