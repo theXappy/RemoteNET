@@ -39,6 +39,21 @@ namespace RemoteNET.Server
         public string Token { get; init; }
     }
 
+    /// <summary>A file that a process has loaded</summary>
+    public sealed record ProcessModuleInfo(string Name, string Path, ulong Base, long Size);
+
+    /// <summary>A file on the machine of the target</summary>
+    public sealed record TargetFile
+    {
+        public string Path { get; init; }
+        public long Size { get; init; }
+        public DateTime Modified { get; init; }
+        public string FileVersion { get; init; }
+        public string ProductVersion { get; init; }
+        /// <summary>Only when asked for</summary>
+        public string Sha256 { get; init; }
+    }
+
     internal static class ServerJson
     {
         public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);

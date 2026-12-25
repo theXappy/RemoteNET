@@ -27,6 +27,17 @@ namespace RemoteNET.Access
 
         private IntPtr _process;
 
+        [DllImport("kernel32.dll")]
+        private static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+
+        private readonly RemoteNET.Processes.RemoteMachine _machine;
+        private readonly int _processId;
+
+        /// <summary>Memory of a process on another computer</summary>
+        internal RemoteMemory(RemoteNET.Processes.RemoteMachine machine, int processId) => (_machine, _processId) = (machine, processId);
+
+        internal bool HasExited => !GetExitCodeProcess(_process, out uint code) || code != 259 /* STILL_ACTIVE */;
+
         public RemoteMemory(int processId)
         {
             _process = OpenProcess(VmOperation | VmRead | VmWrite | QueryInformation, false, processId);
@@ -38,6 +49,8 @@ namespace RemoteNET.Access
         /// <returns>Number of bytes read</returns>
         public unsafe int Read(ulong address, Span<byte> buffer)
         {
+            if (_machine != null)
+                return _machine.ReadMemory(_processId, address, buffer);
             const int page = 4096;
             fixed (byte* start = buffer)
             {
@@ -68,6 +81,11 @@ namespace RemoteNET.Access
         /// <exception cref="AccessViolationException">The memory can't be written</exception>
         public unsafe void Write(ulong address, ReadOnlySpan<byte> bytes)
         {
+            if (_machine != null)
+            {
+                _machine.WriteMemory(_processId, address, bytes);
+                return;
+            }
             fixed (byte* start = bytes)
             {
                 if (!WriteProcessMemory(_process, (nuint)address, start, (nuint)bytes.Length, out nuint written) || (int)written != bytes.Length)
@@ -78,6 +96,8 @@ namespace RemoteNET.Access
         /// <summary>Reserves zeroed memory in the target. It stays until it is freed or the target ends</summary>
         public ulong Allocate(int size)
         {
+            if (_machine != null)
+                return _machine.Allocate(_processId, size);
             const uint commitAndReserve = 0x3000, readWrite = 4;
             nuint address = VirtualAllocEx(_process, 0, (nuint)size, commitAndReserve, readWrite);
             return address != 0 ? address : throw new Win32Exception();
@@ -86,6 +106,11 @@ namespace RemoteNET.Access
         /// <summary>Frees memory from <see cref="Allocate"/></summary>
         public void Free(ulong address)
         {
+            if (_machine != null)
+            {
+                _machine.Free(_processId, address);
+                return;
+            }
             const uint release = 0x8000;
             if (!VirtualFreeEx(_process, (nuint)address, 0, release))
                 throw new Win32Exception();

@@ -55,7 +55,40 @@ namespace RemoteNET.Processes
         internal DiverCommunicator Open(AttachedProcess target, bool native) =>
             new(Host, (ushort)target.Id + (native ? 2 : 0), new Route(this, target.Id, native), target.Token);
 
+        internal IReadOnlyList<ProcessModuleInfo> Modules(int id) => Ask<List<ProcessModuleInfo>>("/modules", Of(id));
+
+        /// <returns>Null when there is no such file</returns>
+        internal TargetFile Describe(int id, string path, bool hash)
+        {
+            TargetFile file = Ask<TargetFile>("/file", new() { ["pid"] = id.ToString(), ["path"] = path, ["hash"] = hash ? "1" : "0" });
+            return file.Path == null ? null : file;
+        }
+
+        internal byte[] Download(int id, string path) => Send("/download", new() { ["pid"] = id.ToString(), ["path"] = path }, null, default);
+
+        internal int ReadMemory(int id, ulong address, Span<byte> buffer)
+        {
+            int done = 0;
+            while (done < buffer.Length)
+            {
+                int size = Math.Min(buffer.Length - done, 16 << 20);
+                byte[] part = Convert.FromBase64String(Ask<string>("/memory/read", At(id, address + (ulong)done, size)));
+                part.CopyTo(buffer.Slice(done));
+                done += part.Length;
+                if (part.Length < size)
+                    break;
+            }
+            return done;
+        }
+
+        internal void WriteMemory(int id, ulong address, ReadOnlySpan<byte> bytes) => Ask<bool>("/memory/write", At(id, address), Convert.ToBase64String(bytes));
+        internal ulong Allocate(int id, int size) => Ask<ulong>("/memory/allocate", At(id, 0, size));
+        internal void Free(int id, ulong address) => Ask<bool>("/memory/free", At(id, address));
+
         private static Dictionary<string, string> Of(int id, bool native = false) => new() { ["pid"] = id.ToString(), ["native"] = native ? "1" : "0" };
+        private static Dictionary<string, string> At(int id, ulong address, int size = 0) => new()
+            { ["pid"] = id.ToString(), ["address"] = address.ToString(CultureInfo.InvariantCulture), ["size"] = size.ToString(CultureInfo.InvariantCulture) };
+
         private T Ask<T>(string path, Dictionary<string, string> query = null, string body = null, CancellationToken cancellation = default) =>
             JsonSerializer.Deserialize<T>(Send(path, query, body, cancellation), ServerJson.Options);
 

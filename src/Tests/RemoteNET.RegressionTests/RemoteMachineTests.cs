@@ -31,6 +31,40 @@ namespace RemoteNET.RegressionTests
         }
     }
 
+    // Everything that sessions can do must also work through a server
+
+    [TestFixture, Category("Regression"), Category("Net10"), Category("Remote")]
+    public class RemoteNet10SessionTests : Net10SessionTests
+    {
+        private ServerHere _server = null!;
+        protected override Task<RemoteSession> Open(Process target) => RemoteSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
+        public override void Cleanup() { base.Cleanup(); _server?.Dispose(); }
+    }
+
+    [TestFixture, Category("Regression"), Category("NetFramework"), Category("Remote")]
+    public class RemoteNetFrameworkSessionTests : NetFrameworkSessionTests
+    {
+        private ServerHere _server = null!;
+        protected override Task<RemoteSession> Open(Process target) => RemoteSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
+        public override void Cleanup() { base.Cleanup(); _server?.Dispose(); }
+    }
+
+    [TestFixture, Category("Regression"), Category("Msvc"), Category("Remote")]
+    public class RemoteMsvcSessionTests : MsvcSessionTests
+    {
+        private ServerHere _server = null!;
+        protected override Task<RemoteSession> Open(Process target) => RemoteSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
+        public override void Cleanup() { base.Cleanup(); _server?.Dispose(); }
+
+        [Test]
+        public void AttachedNativeProgramsStayNative()
+        {
+            ProcessDetails details = _server.Machine.Inspect(new[] { Target.Process.Id }).Single();
+            Assert.That(details.Kind, Is.EqualTo("MSVC C++"));
+            Assert.That(details.NativeDiver, Is.EqualTo(DiverState.Alive));
+        }
+    }
+
     [TestFixture, Category("Regression"), Category("Net10"), Category("Remote")]
     public class RemoteMachineTests
     {
@@ -99,6 +133,39 @@ namespace RemoteNET.RegressionTests
             {
                 app.HookingManager.UnhookMethod(method, callback);
             }
+        }
+
+        [Test]
+        public async Task OnlyFilesOfTheTargetAreShared()
+        {
+            using RemoteSession session = await RemoteSession.ConnectAsync(_server.Machine, _target.Process.Id);
+            string exe = session.GetModules()[0].Path;
+            string copy = session.GetFile(exe);
+            Assert.That(copy, Is.Not.EqualTo(exe).IgnoreCase);
+            Assert.That(File.ReadAllBytes(copy), Is.EqualTo(File.ReadAllBytes(exe)));
+            Assert.That(session.GetFile(exe + ".nothing"), Is.Null);
+            string other = Path.Combine(Path.GetTempPath(), "remotenet-test.txt");
+            File.WriteAllText(other, "private");
+            try
+            {
+                Assert.That(() => session.GetFile(other), Throws.TypeOf<RemoteMachineException>().With.Message.Contains("doesn't belong"));
+            }
+            finally
+            {
+                File.Delete(other);
+            }
+        }
+
+        [Test]
+        public async Task SessionsNoticeWhenTheServerStops()
+        {
+            ServerHere server = new();
+            using RemoteSession session = await RemoteSession.ConnectAsync(server.Machine, _target.Process.Id);
+            string? reason = null;
+            session.Lost += r => reason = r;
+            server.Dispose();
+            Assert.That(() => reason, Is.Not.Null.After(12_000, 100));
+            TestContext.Out.WriteLine(reason);
         }
     }
 
