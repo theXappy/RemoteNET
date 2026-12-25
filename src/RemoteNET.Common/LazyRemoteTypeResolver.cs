@@ -32,6 +32,13 @@ namespace RemoteNET.Common
         public string TypeFullName => _resolved?.FullName ?? _beforeDumpingFullTypeName;
         public string TypeName => _resolved?.Name ?? _beforeDumpingTypeName;
 
+        /// <summary>
+        /// The type name exactly as the diver dumped it (for native targets, the demangled C++ name such as
+        /// "uint8_t*"), even after the type has been resolved to a .NET <see cref="Type"/>. The diver matches hook
+        /// requests against these names, so resolving a parameter's type must not change what we send back.
+        /// </summary>
+        public string RawTypeFullName => _beforeDumpingFullTypeName ?? _resolved?.FullName;
+
         public Type Value
         {
             get

@@ -257,11 +257,23 @@ namespace ScubaDiver.API
                 instance = invokeRequest.Parameters.FirstOrDefault();
                 args = invokeRequest.Parameters.Skip(1);
 
-                hook.Invoke(
-                    hookContext, 
-                    instance,
-                    args.ToArray(),
-                    ref retValue);
+                try
+                {
+                    hook.Invoke(
+                        hookContext,
+                        instance,
+                        args.ToArray(),
+                        ref retValue);
+                }
+                catch (Exception e)
+                {
+                    // The target's thread is waiting for this answer: report the error here and let the original
+                    // function run, instead of leaving the request unanswered.
+                    Console.WriteLine($"[CallbacksListener] Hook callback for {methodInfo?.Name} threw, the original runs. Exception:");
+                    Console.WriteLine(e);
+                    hookContext.skipOriginal = false;
+                    retValue = invokeRequest.RetValue;
+                }
 
                 // Report back whether to call the original function or no (Harmony wants this as the return value)
                 HookResponse hookResponse = new()

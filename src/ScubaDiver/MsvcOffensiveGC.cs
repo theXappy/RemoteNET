@@ -238,7 +238,7 @@ namespace ScubaDiver
         ///    It isn't exported, so it is found as the slot whose code references ~MyClass
         ///    (see <see cref="FindDeletingDtor"/>).
         /// </summary>
-        public void ProtectDtorsOf(UndecoratedModule module, TypeInfo type, nuint xoredVftable)
+        public void ProtectDtorsOf(UndecoratedModule module, TypeInfo type)
         {
             lock (_protectionLock)
             {
@@ -256,7 +256,7 @@ namespace ScubaDiver
 
                 foreach (UndecoratedFunction dtor in typeDtors)
                 {
-                    nuint deletingDtor = FindDeletingDtor(module.ModuleInfo, xoredVftable, dtor.Address);
+                    nuint deletingDtor = FindDeletingDtor(module.ModuleInfo, type, dtor.Address);
                     if (deletingDtor == 0)
                     {
                         Logger.Debug($"[{nameof(MsvcOffensiveGC)}] Deleting destructor of {type.FullTypeName} not found; `delete` will still run its destructor");
@@ -279,14 +279,24 @@ namespace ScubaDiver
         /// destructor <paramref name="dtorAddress"/>, either calling it or, when it was inlined, passing it to the
         /// array-destruction helper (MSVC's vector deleting destructor does that). Returns 0 if no slot does.
         /// </summary>
-        private static unsafe nuint FindDeletingDtor(ModuleInfo module, nuint xoredVftable, nuint dtorAddress)
+        private static unsafe nuint FindDeletingDtor(ModuleInfo module, TypeInfo type, nuint dtorAddress)
         {
             const int MaxSlots = 64;
             const int CodeBytesToSearch = 256;
+            // Only polymorphic types have a vftable (and a deleting destructor in it). Use the type's own vftable
+            // from RTTI: the pinned object's first bytes are only a vftable pointer if the type is polymorphic.
+            if (type is not FirstClassTypeInfo firstClass)
+                return 0;
+            nuint vftableAddress = firstClass.XoredVftableAddress ^ FirstClassTypeInfo.XorMask;
+            nuint moduleEnd = module.BaseAddress + module.Size;
+            if (vftableAddress < module.BaseAddress || vftableAddress >= moduleEnd)
+                return 0;
             List<(nuint Start, nuint End)> codeRanges = GetExecutableSections(module);
-            nuint* vftable = (nuint*)(xoredVftable ^ FirstClassTypeInfo.XorMask);
+            nuint* vftable = (nuint*)vftableAddress;
             for (int slot = 0; slot < MaxSlots; slot++)
             {
+                if ((nuint)(vftable + slot + 1) > moduleEnd)
+                    break;
                 nuint func = vftable[slot];
                 // Every slot points at code in the module. Anything else (a zero, or the RTTI pointer that precedes
                 // the next vftable) means we're past the end of this vftable.

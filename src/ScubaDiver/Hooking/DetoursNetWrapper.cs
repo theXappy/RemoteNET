@@ -26,10 +26,12 @@ public class DetoursNetWrapper
         switch (hookPosition)
         {
             case HarmonyPatchPosition.Prefix:
-                tramp.PreHooks.Add(realCallback);
+                lock (tramp.PreHooks)
+                    tramp.PreHooks.Add(realCallback);
                 break;
             case HarmonyPatchPosition.Postfix:
-                tramp.PostHooks.Add(realCallback);
+                lock (tramp.PostHooks)
+                    tramp.PostHooks.Add(realCallback);
                 break;
             case HarmonyPatchPosition.Finalizer:
             default:
@@ -85,8 +87,14 @@ public class DetoursNetWrapper
                 out DetoursMethodGenerator.DetouredFuncInfo funcInfo)) 
             return false;
 
-        bool removed = funcInfo.PreHooks.Remove(callback);
-        removed = removed || funcInfo.PostHooks.Remove(callback);
+        bool removed;
+        lock (funcInfo.PreHooks)
+            removed = funcInfo.PreHooks.Remove(callback);
+        if (!removed)
+        {
+            lock (funcInfo.PostHooks)
+                removed = funcInfo.PostHooks.Remove(callback);
+        }
         if (!removed)
         {
             throw new ArgumentException(

@@ -91,8 +91,10 @@ public class RemoteHookingManager
         {
             // Skipping 'this' parameter for instance methods
             int skipCount = methodToHook.IsStatic ? 0 : 1;
+            // RawTypeFullName, not TypeFullName: the diver matches on the demangled C++ name it dumped, and resolving
+            // a parameter's .NET type (e.g. reading MethodInfo.GetParameters()[i].ParameterType) must not change it.
             parametersTypeFullNames =
-                rttiMethod.LazyParamInfos.Skip(skipCount).Select(prm => prm.TypeResolver.TypeFullName).ToList();
+                rttiMethod.LazyParamInfos.Skip(skipCount).Select(prm => prm.TypeResolver.RawTypeFullName).ToList();
         }
         else
         {

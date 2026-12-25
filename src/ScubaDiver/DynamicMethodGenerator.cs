@@ -18,8 +18,16 @@ public static class DetoursMethodGenerator
     public class DetouredFuncInfo
     {
         public TypeInfo DeclaringClass { get; set; }
+        // Hooks are added and removed from the diver's threads while target threads run them:
+        // change these lists only under `lock (list)`, and run hooks from a snapshot (see SnapshotOf).
         public List<HarmonyWrapper.HookCallback> PreHooks { get; set; }
         public List<HarmonyWrapper.HookCallback> PostHooks { get; set; }
+
+        public static HarmonyWrapper.HookCallback[] SnapshotOf(List<HarmonyWrapper.HookCallback> hooks)
+        {
+            lock (hooks)
+                return hooks.ToArray();
+        }
 
         public UndecoratedFunction Target { get; set; }
         public MethodInfo GenerateMethodInfo { get; set; }
@@ -299,7 +307,7 @@ public static class DetoursMethodGenerator
             if (hookedFunc.PreHooks != null)
             {
                 // Multi hooks is hard: Last one determines `skipOriginal` and ret val for all of them.
-                foreach (HarmonyWrapper.HookCallback preHook in hookedFunc.PreHooks)
+                foreach (HarmonyWrapper.HookCallback preHook in DetouredFuncInfo.SnapshotOf(hookedFunc.PreHooks))
                 {
                     bool callOriginal = preHook.Invoke(self, argsToForward, ref newRetVal);
                     skipOriginal = !callOriginal;
@@ -312,7 +320,7 @@ public static class DetoursMethodGenerator
             if (hookedFunc.PostHooks != null)
             {
                 // Multi hooks is hard: Last one determines `skipOriginal` and ret val for all of them.
-                foreach (HarmonyWrapper.HookCallback postHook in hookedFunc.PostHooks)
+                foreach (HarmonyWrapper.HookCallback postHook in DetouredFuncInfo.SnapshotOf(hookedFunc.PostHooks))
                 {
                     retValModified = postHook.Invoke(self, argsToForward, ref newRetVal);
                 };
@@ -344,15 +352,9 @@ public static class DetoursMethodGenerator
             string argType = hookedFunc.Target.ArgTypes[argIndex];
             if (argType == "char*" || argType == "char *")
             {
-                if (arg != 0)
-                {
-                    string cString = Marshal.PtrToStringAnsi(new IntPtr((long)arg));
-                    valueToAssign = new CharStar(arg, cString);
-                }
-                else
-                {
-                    valueToAssign = arg;
-                }
+                // Only the address: a `char*` is often a binary buffer, so reading it as text here could run into
+                // unmapped memory. The client reads it when it wants to.
+                valueToAssign = (ulong)arg;
             }
             else if (argType.EndsWith('*'))
             {

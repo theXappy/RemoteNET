@@ -56,6 +56,9 @@ namespace ScubaDiver
                 Logger.Debug($"[MsvcDiver] Offensive GC init failed, pinning will fail: {e}");
             }
 
+            // Drops the hooks of clients that went away without unhooking (e.g. a killed rnet-trace).
+            System.Threading.Tasks.Task.Run(CallbacksEndpointsMonitor);
+
             base.Start();
         }
 
@@ -201,7 +204,17 @@ namespace ScubaDiver
             });
 
             if (methodToHook == null)
-                throw new Exception($"No matches for {methodName} in type {targetType}");
+            {
+                string wanted = string.Join(", ", request.ParametersTypeFullNames ?? new List<string>());
+                string candidates = string.Join(" | ", overloadsUndecFuncs.Select(m =>
+                {
+                    bool isStatic = m is UndecoratedExportedFunc ef && ef.IsStatic;
+                    var a = m.ArgTypes ?? new string[0];
+                    if (!isStatic) a = a.Skip(1).ToArray();
+                    return string.Join(", ", a);
+                }));
+                throw new Exception($"No matches for {methodName}({wanted}) in type {targetType}. Candidate overloads: [{candidates}]");
+            }
 
             Logger.Debug("[MsvcDiver] Hook Method - Resolved Method");
             Logger.Debug($"[MsvcDiver] Hooking function {methodName}...");
@@ -242,13 +255,6 @@ namespace ScubaDiver
                     // TODO: Freeze?
                     remoteParams[i] = ObjectOrRemoteAddress.FromToken(nativeObj.Address, nativeObj.TypeInfo.FullTypeName);
                 }
-                else if (parameter is CharStar charStar)
-                {
-                    // TODO: Freeze?
-                    var oora = ObjectOrRemoteAddress.FromToken(charStar.Address, typeof(CharStar).FullName);
-                    oora.EncodedObject = charStar.Value;
-                    remoteParams[i] = oora;
-                }
                 else // Not primitive
                 {
                     Logger.Debug($"Unexpected non native argument to hooked method. Type: {remoteParams[i].GetType().FullName}");
@@ -269,13 +275,6 @@ namespace ScubaDiver
             {
                 // TODO: Freeze?
                 retValueOora = ObjectOrRemoteAddress.FromToken(nativeObj.Address, nativeObj.TypeInfo.FullTypeName);
-            }
-            else if (retValue is CharStar charStar)
-            {
-                // TODO: Freeze?
-                var oora = ObjectOrRemoteAddress.FromToken(charStar.Address, typeof(CharStar).FullName);
-                oora.EncodedObject = charStar.Value;
-                retValueOora = oora;
             }
             else // Not primitive
             {
@@ -581,7 +580,7 @@ namespace ScubaDiver
                 }
                 Rtti.TypeInfo typeInfo = matchingType.TypeInfo;
 
-                _freezer.Pin(objAddr, typeInfo, (nuint)xoredVftable);
+                _freezer.Pin(objAddr, typeInfo);
 
                 ObjectDump od = new ObjectDump()
                 {
@@ -1010,6 +1009,7 @@ namespace ScubaDiver
 
         public override void Dispose()
         {
+            _monitorEndpoints = false;
             _typesManager?.Dispose();
         }
 
