@@ -42,6 +42,14 @@ namespace RemoteNET.RegressionTests
         protected static object? Plain(ValueInfo info) => RemoteInspector.FromValue(info);
         protected static ValueInfo V(object? value) => RemoteInspector.ToValue(value);
 
+        protected static List<CallRecord> Collect(RemoteInspector side, int count)
+        {
+            List<CallRecord> calls = new();
+            for (int i = 0; i < 20 && calls.Count < count; i++)
+                calls.AddRange(side.PollCalls(waitMs: 200).Calls);
+            return calls;
+        }
+
         [Test]
         public void RejectsRequestsWithoutTheToken()
         {
@@ -86,6 +94,9 @@ namespace RemoteNET.RegressionTests
             Assert.That(value.Error, Is.Null);
             return Plain(value.Value);
         }
+
+        private ObserveTarget Method(string type, string name, params string[] parameters) =>
+            new() { TypeFullName = $"{Ns}.{type}", MethodName = name, ParametersTypeFullNames = parameters.ToList() };
 
         [Test]
         public void FindsObjectsAndCounts()
@@ -179,6 +190,43 @@ namespace RemoteNET.RegressionTests
             ValueInfo created = Net.Call(RemoteInspector.ToType($"{Ns}.Product"), ".ctor", new[] { V("T-1"), V("Test"), V(5m), V(7) });
             Net.Call(RemoteInspector.ToType("System.GC"), "Collect");
             Assert.That(Read(created, "Stock"), Is.EqualTo(7), "A result must stay alive until it is released");
+        }
+
+        [Test]
+        public void ObservesCallsWithArgumentsResultAndTiming()
+        {
+            ValueInfo service = Net.FindObjects($"{Ns}.ShopService", hold: true).Items.Single();
+            var results = Net.Observe(new ObserveRequest
+            {
+                Methods = { Method("ShopService", "FindProduct", "System.String"), Method("Order", "Total", "System.Decimal"), Method("Order", "Nope") },
+                Capture = new() { "this" }
+            }).Results;
+            Assert.That(results[0].Error, Is.Null);
+            Assert.That(results[2].Error, Is.Not.Null);
+            try
+            {
+                Net.Call(service, "Restock", new[] { V("MS-002"), V(0) });
+                CallRecord call = Collect(Net, 1).Single();
+                Assert.That(call.Token, Is.EqualTo(results[0].Token));
+                Assert.That(Plain(call.Args[0]), Is.EqualTo("MS-002"));
+                Assert.That(call.Returned, Is.True);
+                Assert.That(Read(call.Result, "Title"), Is.EqualTo("Wireless Mouse"));
+                Assert.That(call.DurationUs, Is.GreaterThanOrEqualTo(0));
+                Assert.That(call.CausedBy, Is.EqualTo(Net.SessionId));
+            }
+            finally
+            {
+                Net.Unhook(results.Where(r => r.Error == null).Select(r => r.Token).ToArray());
+            }
+            int[] twice = Enumerable.Range(0, 2).Select(_ => Net.Observe(new ObserveRequest { Methods = { Method("ShopService", "FindProduct", "System.String") } }).Results.Single().Token).ToArray();
+            Net.Call(service, "FindProduct", new[] { V("MS-002") });
+            List<CallRecord> both = Collect(Net, 2);
+            Net.Unhook(twice);
+            Assert.That(both.Select(c => c.Token), Is.EquivalentTo(twice));
+            Assert.That(both.Select(c => c.Returned && c.Depth == 0 && c.DurationUs >= 0), Is.All.True);
+
+            Net.Call(service, "FindProduct", new[] { V("MS-002") });
+            Assert.That(Net.PollCalls(waitMs: 300).Calls, Is.Empty, "Unhooked methods must not be recorded");
         }
 
         [Test]
