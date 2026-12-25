@@ -49,6 +49,10 @@ namespace ScubaDiver
                     End(session);
                 return Ok;
             });
+            Handle<FindObjectsRequest>("/find_objects", FindObjects);
+            Handle<ObjectsRequest>("/hold", Hold);
+            Handle<ObjectsRequest>("/release", req => { Release(req); return Ok; });
+            Handle<ObjectsRequest>("/pin_objects", PinObjects);
 
             _sessionsTimer = new Timer(_ => EndAbandonedSessions(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         }
@@ -72,7 +76,13 @@ namespace ScubaDiver
         #region Differences between runtimes
 
         protected abstract string InspectionRuntimeName { get; }
+        protected abstract FindObjectsResponse FindObjects(FindObjectsRequest request);
+        protected abstract object Hold(ObjectsRequest request);
+        protected abstract void Release(ObjectsRequest request);
+        protected abstract object PinObjects(ObjectsRequest request);
         protected abstract void ReleaseAll(string session);
+        /// <summary>Describes a value without running target code</summary>
+        protected abstract ValueInfo Describe(object value);
 
         #endregion
 
@@ -104,5 +114,26 @@ namespace ScubaDiver
         }
 
         #endregion
+
+        protected static ValueInfo DescribePrimitive(object value)
+        {
+            const int longest = 4000;
+            if (value is string text && text.Length > longest)
+            {
+                return new ValueInfo
+                {
+                    Kind = ValueInfo.Primitive,
+                    Type = typeof(string).FullName,
+                    Encoded = PrimitivesEncoder.Encode(text.Substring(0, longest)),
+                    FullLength = text.Length
+                };
+            }
+            return new ValueInfo
+            {
+                Kind = ValueInfo.Primitive,
+                Type = value.GetType().FullName,
+                Encoded = PrimitivesEncoder.Encode(value)
+            };
+        }
     }
 }

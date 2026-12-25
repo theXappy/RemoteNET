@@ -469,11 +469,15 @@ namespace ScubaDiver
 
         protected override string MakeHeapResponse(ScubaDiverMessage arg)
         {
+            return JsonConvert.SerializeObject(ScanHeap(arg.QueryString.Get("type_filter")));
+        }
+
+        private HeapDump ScanHeap(string rawFilter)
+        {
             // Since trickster works on copied memory, we must refresh it so it copies again
             // the updated heap's state between invocations.
             RefreshRuntimeInternal(true);
 
-            string rawFilter = arg.QueryString.Get("type_filter");
             ParseFullTypeName(rawFilter, out var rawAssemblyFilter, out var rawTypeFilter);
 
             Predicate<string> typeFilter = Filter.CreatePredicate(rawTypeFilter);
@@ -522,7 +526,7 @@ namespace ScubaDiver
                 }
             }
 
-            return JsonConvert.SerializeObject(output);
+            return output;
         }
 
         private static void ParseFullTypeName(string rawFilter, out string rawAssemblyFilter, out string rawTypeFilter)

@@ -37,6 +37,23 @@ namespace RemoteNET.Access
         public IReadOnlyList<TypesDump.TypeIdentifiers> FindTypes(string filter) => Communicator.DumpTypes(filter).Types;
         public TypeDump GetType(string fullName, string assembly = null) => Communicator.DumpType(fullName, assembly);
 
+        public FindObjectsResponse FindObjects(string typeFilter, int limit = 1000, bool includeDerived = false, bool hold = false) =>
+            Send<FindObjectsResponse>("find_objects", new FindObjectsRequest
+            {
+                TypeFilter = typeFilter, Limit = limit, IncludeDerived = includeDerived, Hold = hold
+            });
+
+        /// <summary>Keeps objects alive in the target until <see cref="Release"/> or the end of the session</summary>
+        public List<ValueInfo> Hold(params ValueInfo[] objects) =>
+            Send<List<ValueInfo>>("hold", new ObjectsRequest { Objects = objects.ToList() });
+
+        public void Release(params ValueInfo[] objects) =>
+            Send<object>("release", new ObjectsRequest { Objects = objects.ToList() });
+
+        /// <summary>Fixes objects in memory and returns them with their address</summary>
+        public List<ValueInfo> Pin(params ValueInfo[] objects) =>
+            Send<List<ValueInfo>>("pin_objects", new ObjectsRequest { Objects = objects.ToList() });
+
         public void Dispose()
         {
             try { Send<object>("session_end", new SessionRequest()); } catch { /* The target may be gone */ }
