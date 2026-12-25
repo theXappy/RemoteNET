@@ -39,7 +39,14 @@ namespace RemoteNET.Access
 
         public void Dispose()
         {
-            try { Send<object>("session_end", new SessionRequest()); } catch { /* The target may be gone */ }
+            try
+            {
+                Send<object>("session_end", new SessionRequest());
+            }
+            catch
+            {
+                // The target may be gone
+            }
             Communicator.Dispose();
         }
     }
