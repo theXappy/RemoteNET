@@ -16,7 +16,7 @@ using Exception = System.Exception;
 
 namespace ScubaDiver
 {
-    public abstract class DiverBase : IDisposable
+    public abstract partial class DiverBase : IDisposable
     {
         // Clients Tracking
         public object _registeredPidsLock = new();
@@ -75,6 +75,7 @@ namespace ScubaDiver
                 // Custom Functions
                 {"/register_custom_function", MakeRegisterCustomFunctionResponse},
             };
+            AddInspectionCommands();
             _remoteHooks = new ConcurrentDictionary<int, RegisteredManagedMethodHookInfo>();
         }
 

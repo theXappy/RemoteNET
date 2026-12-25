@@ -12,6 +12,9 @@
 	<ItemGroup>
 		<Compile Include="..\DotNetDiver.cs" />
 		<Compile Include="..\DiverBase.cs" />
+		<Compile Include="..\DiverBase.Inspection.cs" />
+		<Compile Include="..\DotNetDiver.Inspection.cs" />
+		<Compile Include="..\HandleTable.cs" />
 		<Compile Include="..\DllEntry.cs" />
 		<Compile Include="..\Hooking\HarmonyWrapper.cs" />
 		<Compile Include="..\Hooking\HookingCenter.cs" />
