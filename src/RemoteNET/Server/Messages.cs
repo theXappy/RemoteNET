@@ -5,6 +5,27 @@ using RemoteNET.Processes;
 
 namespace RemoteNET.Server
 {
+    // What rnet-server and its clients send each other: HTTP with JSON, one port for everything.
+    // A server for another system needs /hello, /processes and /inspect to be a process lister.
+    // /attach, /wait and /tunnel make its processes connectable. The rest is optional.
+
+    public sealed record ServerHello
+    {
+        public const int CurrentProtocol = 1;
+        public int Protocol { get; init; }
+        /// <summary>The name of the machine</summary>
+        public string Machine { get; init; }
+        /// <summary>"windows"</summary>
+        public string System { get; init; }
+    }
+
+    internal sealed record ServerError
+    {
+        public string Error { get; init; }
+        /// <summary>The name of a ConnectProblem, "memory", or null</summary>
+        public string Kind { get; init; }
+    }
+
     /// <summary>A process with a diver inside</summary>
     public sealed record AttachedProcess
     {
@@ -16,5 +37,10 @@ namespace RemoteNET.Server
         public bool IsNative { get; init; }
         /// <summary>What the diver wants to see with every request</summary>
         public string Token { get; init; }
+    }
+
+    internal static class ServerJson
+    {
+        public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     }
 }

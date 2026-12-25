@@ -25,6 +25,10 @@ namespace RemoteNET.Access
         InjectionFailed,
         /// <summary>The diver was injected, but didn't answer in time</summary>
         NoAnswer,
+        /// <summary>There is no rnet-server at the address, or it stopped</summary>
+        ServerUnreachable,
+        /// <summary>rnet-server wants another key</summary>
+        WrongKey
     }
 
     public class ConnectException : Exception
