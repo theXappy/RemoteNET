@@ -46,6 +46,7 @@ namespace Shop
         std::string Describe() const override { return Entity::Describe() + " " + m_name; }
         int GetLoyaltyPoints() const { return m_loyaltyPoints; }
         void AddLoyaltyPoints(int points) { m_loyaltyPoints += points; }
+        bool IsNamed(const char* name) const { return m_name == name; }
 
     private:
         std::string m_name;
