@@ -149,6 +149,17 @@ public static class DetoursMethodGenerator
         il.Emit(OpCodes.Ldstr, generatedMethodName);
         il.Emit(OpCodes.Ldloc, argsLocal); // Load the array
         il.Emit(OpCodes.Call, typeof(DetoursMethodGenerator).GetMethod(nameof(Unified))); // Call the Unified method
+        // Unified returns the raw bits. Functions that return a floating point value need them as one.
+        if (retType == typeof(double))
+        {
+            il.Emit(OpCodes.Conv_I8);
+            il.Emit(OpCodes.Call, typeof(BitConverter).GetMethod(nameof(BitConverter.Int64BitsToDouble)));
+        }
+        else if (retType == typeof(float))
+        {
+            il.Emit(OpCodes.Conv_I4);
+            il.Emit(OpCodes.Call, typeof(BitConverter).GetMethod(nameof(BitConverter.Int32BitsToSingle)));
+        }
         // Return the result from the dynamic method
         il.Emit(OpCodes.Ret);
 
@@ -226,6 +237,32 @@ public static class DetoursMethodGenerator
         // Call postfix hook
         RunPatchInPosition(HarmonyPatchPosition.Postfix, tramp, castedArgs, ref tempRetValue);
 
+        return ToRegister(tempRetValue, tramp.Target.RetType);
+    }
+
+    /// <summary>
+    /// The bits a native function has to leave in its return register for <paramref name="value"/>. Never throws, as
+    /// an exception here would go into native code and end the target.
+    /// </summary>
+    private static nuint ToRegister(object value, string returnType)
+    {
+        try
+        {
+            if (returnType == "double")
+                return (nuint)BitConverter.DoubleToUInt64Bits(value is nuint rawDouble ? BitConverter.UInt64BitsToDouble(rawDouble) : Convert.ToDouble(value));
+            if (returnType == "float")
+                return BitConverter.SingleToUInt32Bits(value is nuint rawFloat ? BitConverter.UInt32BitsToSingle((uint)rawFloat) : Convert.ToSingle(value));
+        }
+        catch (Exception ex)
+        {
+            Logger.Debug($"[DetoursMethodGenerator] Can't return {value} from a function that returns {returnType}: {ex.Message}");
+            return 0;
+        }
+        return ToRegister(value);
+    }
+
+    private static nuint ToRegister(object tempRetValue)
+    {
         nuint finalRetVal = 0;
         if (tempRetValue is nuint nuintVal2)
             finalRetVal = nuintVal2;
@@ -243,6 +280,13 @@ public static class DetoursMethodGenerator
             finalRetVal = (nuint)BitConverter.DoubleToUInt64Bits(doubleVal2);
         else if (tempRetValue is float floatVal2)
             finalRetVal = (nuint)BitConverter.SingleToUInt32Bits(floatVal2);
+
+        else if (tempRetValue is bool boolVal)
+            finalRetVal = boolVal ? (nuint)1 : 0;
+        else if (tempRetValue is char charVal)
+            finalRetVal = charVal;
+        else if (tempRetValue is byte or sbyte or short or ushort)
+            finalRetVal = (nuint)(nint)Convert.ToInt64(tempRetValue);
 
         return finalRetVal;
     }
@@ -333,15 +377,8 @@ public static class DetoursMethodGenerator
 
         if (retValModified)
         {
-            if (newRetVal.GetType().Equals(retValue.GetType()))
-            {
-                retValue = newRetVal;
-            }
-            else
-            {
-                throw new ArgumentException($"New return value's type from {position} hook was NOT the same original. " +
-                    $"It was: {newRetVal.GetType()} instead of {retValue.GetType()}");
-            }
+            // ToRegister converts it to what the function returns
+            retValue = newRetVal ?? (nuint)0;
         }
 
         return skipOriginal;

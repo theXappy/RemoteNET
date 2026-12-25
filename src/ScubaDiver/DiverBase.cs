@@ -399,6 +399,8 @@ namespace ScubaDiver
 
         private string GenerateHookId(FunctionHookRequest req)
         {
+            if (!string.IsNullOrEmpty(req.DecoratedName))
+                return $"{req.TypeFullName}:{req.DecoratedName}:{req.HookPosition}";
             string paramsList = string.Join(";", req.ParametersTypeFullNames ?? new List<string>());
             return $"{req.TypeFullName}:{paramsList}:{req.MethodName}:{req.HookPosition}";
         }
