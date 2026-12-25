@@ -47,6 +47,15 @@ namespace RemoteNET.Processes
         public IReadOnlyList<ProcessDetails> Inspect(IReadOnlyCollection<int> ids) =>
             ids.Count == 0 ? Array.Empty<ProcessDetails>() : Ask<List<ProcessDetails>>("/inspect", new() { ["pids"] = string.Join(",", ids) });
 
+        /// <summary>Puts a diver into a process over there, unless there is one</summary>
+        internal AttachedProcess Attach(int id, CancellationToken cancellation = default) => Ask<AttachedProcess>("/attach", Of(id), cancellation: cancellation);
+
+        internal bool WaitForDiver(int id, bool native, CancellationToken cancellation = default) => Ask<bool>("/wait", Of(id, native), cancellation: cancellation);
+
+        internal DiverCommunicator Open(AttachedProcess target, bool native) =>
+            new(Host, (ushort)target.Id + (native ? 2 : 0), new Route(this, target.Id, native), target.Token);
+
+        private static Dictionary<string, string> Of(int id, bool native = false) => new() { ["pid"] = id.ToString(), ["native"] = native ? "1" : "0" };
         private T Ask<T>(string path, Dictionary<string, string> query = null, string body = null, CancellationToken cancellation = default) =>
             JsonSerializer.Deserialize<T>(Send(path, query, body, cancellation), ServerJson.Options);
 
@@ -133,6 +142,98 @@ namespace RemoteNET.Processes
             _disposed = true;
             while (_idle.TryTake(out TcpClient client))
                 client.Dispose();
+        }
+
+        /// <summary>To one side of one diver, and back</summary>
+        private sealed class Route : IDiverRoute
+        {
+            private readonly RemoteMachine _machine;
+            private readonly int _id;
+            private readonly bool _native;
+            private TcpClient _calls;
+
+            public Route(RemoteMachine machine, int id, bool native) => (_machine, _id, _native) = (machine, id, native);
+
+            public TcpClient Connect() => Open("/tunnel", Of(_id, _native), out _);
+
+            private TcpClient Open(string path, Dictionary<string, string> query, out byte[] answer)
+            {
+                TcpClient client = _machine.Dial();
+                try
+                {
+                    answer = _machine.Exchange(client, path, query, null);
+                    return client;
+                }
+                catch
+                {
+                    client.Dispose();
+                    throw;
+                }
+            }
+
+            public int OpenCallbacks(int localPort)
+            {
+                TcpClient calls = _calls = Open("/callbacks", new(), out byte[] port);
+                new Thread(() => Listen(calls, localPort)) { IsBackground = true, Name = "Calls from " + _machine.MachineName }.Start();
+                return JsonSerializer.Deserialize<int>(port, ServerJson.Options);
+            }
+
+            private void Listen(TcpClient calls, int localPort)
+            {
+                try
+                {
+                    while (true)
+                    {
+                        HttpResponseSummary call = SimpleHttpProtocolParser.ReadResponse(calls.GetStream(), default);
+                        string id = JsonSerializer.Deserialize<string>(call.Body, ServerJson.Options);
+                        _ = Task.Run(() => Answer(id, localPort));
+                    }
+                }
+                catch (Exception)
+                {
+                    // Closed, by us or by the server
+                }
+            }
+
+            private async Task Answer(string id, int localPort)
+            {
+                TcpClient far = null, near = new();
+                try
+                {
+                    far = Open("/callback", new() { ["id"] = id }, out _);
+                    near.Connect(IPAddress.Loopback, localPort);
+                    // The diver asks for the port on its side, and Windows only gives us requests for the port on ours
+                    byte[] head = ReadHead(far.GetStream(), localPort);
+                    near.GetStream().Write(head);
+                }
+                catch (Exception)
+                {
+                    far?.Dispose();
+                    near.Dispose();
+                    return;
+                }
+                await Pipe.Run(far, Pipe.Prepare(near)).ConfigureAwait(false);
+            }
+
+            private static byte[] ReadHead(NetworkStream stream, int localPort)
+            {
+                StringBuilder head = new();
+                while (!(head.Length >= 4 && head[^1] == '\n' && head[^2] == '\r' && head[^3] == '\n'))
+                {
+                    int letter = stream.ReadByte();
+                    if (letter < 0 || head.Length > 64 << 10)
+                        throw new IOException("The call ended early");
+                    head.Append((char)letter);
+                }
+                IEnumerable<string> lines = head.ToString().Split("\r\n").Select(l => l.StartsWith("Host:", StringComparison.OrdinalIgnoreCase) ? $"Host: 127.0.0.1:{localPort}" : l);
+                return Encoding.Latin1.GetBytes(string.Join("\r\n", lines));
+            }
+
+            public void CloseCallbacks()
+            {
+                _calls?.Dispose();
+                _calls = null;
+            }
         }
     }
 

@@ -74,6 +74,32 @@ namespace RemoteNET.RegressionTests
                 Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.ServerUnreachable));
             using RemoteMachine typed = new("127.0.0.1", _server.Port, _server.Key.ToLowerInvariant().Replace("-", " "));
         }
+
+        [Test]
+        public void HooksCallBackThroughTheServer()
+        {
+            using RemoteApp app = RemoteAppFactory.Connect(_server.Machine, _target.Process.Id.ToString(), RuntimeType.Managed);
+            CheckHook(app);
+        }
+
+        private static void CheckHook(RemoteApp app)
+        {
+            CandidateObject found = app.QueryInstances("*.ShopService", false).First();
+            RemoteObject shop = app.GetRemoteObject(found);
+            MethodInfo method = shop.GetRemoteType().GetMethods().First(m => m.Name == "Restock");
+            int calls = 0;
+            DynamifiedHookCallback callback = (HookContext _, dynamic _, dynamic[] _, ref dynamic _) => Interlocked.Increment(ref calls);
+            app.HookingManager.HookMethod(method, HarmonyPatchPosition.Prefix, callback, (RemoteObject)null!);
+            try
+            {
+                shop.Dynamify().Restock("KB-001", 1);
+                Assert.That(() => Volatile.Read(ref calls), Is.EqualTo(1).After(5000, 50));
+            }
+            finally
+            {
+                app.HookingManager.UnhookMethod(method, callback);
+            }
+        }
     }
 
     [TestFixture, Category("Regression"), Category("Msvc"), Category("Remote")]

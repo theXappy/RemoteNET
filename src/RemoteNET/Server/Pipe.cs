@@ -17,5 +17,23 @@ namespace RemoteNET.Server
             client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 5);
             return client;
         }
+
+        /// <summary>Passes everything on in both directions, until one side closes. Then closes both</summary>
+        public static async Task Run(TcpClient a, TcpClient b, CancellationToken cancellation = default)
+        {
+            using (a)
+            using (b)
+            {
+                try
+                {
+                    NetworkStream one = a.GetStream(), other = b.GetStream();
+                    await await Task.WhenAny(one.CopyToAsync(other, cancellation), other.CopyToAsync(one, cancellation)).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // One side is gone, which is how connections end
+                }
+            }
+        }
     }
 }
