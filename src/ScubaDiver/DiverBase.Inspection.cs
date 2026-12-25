@@ -53,6 +53,9 @@ namespace ScubaDiver
             Handle<ObjectsRequest>("/hold", Hold);
             Handle<ObjectsRequest>("/release", req => { Release(req); return Ok; });
             Handle<ObjectsRequest>("/pin_objects", PinObjects);
+            Handle<ReadMembersRequest>("/read_members", ReadMembers);
+            Handle<WriteMemberRequest>("/write_member", WriteMember);
+            Handle<ReadItemsRequest>("/read_items", ReadItems);
 
             _sessionsTimer = new Timer(_ => EndAbandonedSessions(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         }
@@ -81,8 +84,13 @@ namespace ScubaDiver
         protected abstract void Release(ObjectsRequest request);
         protected abstract object PinObjects(ObjectsRequest request);
         protected abstract void ReleaseAll(string session);
+        protected virtual ReadMembersResponse ReadMembers(ReadMembersRequest request) => throw NotForThisRuntime();
+        protected virtual MemberValue WriteMember(WriteMemberRequest request) => throw NotForThisRuntime();
+        protected virtual ReadItemsResponse ReadItems(ReadItemsRequest request) => throw NotForThisRuntime();
         /// <summary>Describes a value without running target code</summary>
         protected abstract ValueInfo Describe(object value);
+
+        private NotSupportedException NotForThisRuntime() => new($"Not supported on {InspectionRuntimeName} targets");
 
         #endregion
 

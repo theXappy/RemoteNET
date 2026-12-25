@@ -16,6 +16,11 @@ namespace ScubaDiver
     /// <summary>Inspection commands for .NET targets</summary>
     public partial class DotNetDiver
     {
+        /// <summary>Error of a property that wasn't read because its getter would have to run</summary>
+        public const string GetterNotRun = "getter-not-run";
+        private const BindingFlags Declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+                                              BindingFlags.Static | BindingFlags.DeclaredOnly;
+
         private readonly HandleTable _handles = new();
 
         protected override string InspectionRuntimeName => "managed";
@@ -178,6 +183,10 @@ namespace ScubaDiver
                 case ValueInfo.TypeRef:
                     value = Resolve(info);
                     break;
+                case ValueInfo.Primitive:
+                    Type exact = wanted == null ? null : Nullable.GetUnderlyingType(wanted) ?? wanted;
+                    value = ParsePrimitive(info, exact);
+                    break;
                 default:
                     throw new ArgumentException($"A value of kind '{info.Kind}' can't be sent");
             }
@@ -187,10 +196,237 @@ namespace ScubaDiver
             return value;
         }
 
+        private object ParsePrimitive(ValueInfo info, Type wanted)
+        {
+            if (wanted is { IsEnum: true })
+                return Enum.Parse(wanted, info.Encoded.Trim('"'), ignoreCase: true);
+
+            Type type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(info.Type)).FirstOrDefault(t => t != null)
+                        ?? Resolve(info);
+            if (type.IsEnum)
+                return Enum.Parse(type, info.Encoded, ignoreCase: true);
+
+            object value = PrimitivesEncoder.Decode(info.Encoded, type);
+            if (wanted == null || wanted.IsInstanceOfType(value))
+                return value;
+            if (wanted == typeof(IntPtr))
+                return new IntPtr(Convert.ToInt64(value, CultureInfo.InvariantCulture));
+            if (wanted == typeof(UIntPtr))
+                return new UIntPtr(Convert.ToUInt64(value, CultureInfo.InvariantCulture));
+            // Not silently rounding: 1.5 must not become 2
+            if (value is double or float or decimal && IsWholeNumber(wanted) &&
+                Convert.ToDecimal(value, CultureInfo.InvariantCulture) % 1 != 0)
+                throw new InvalidCastException($"{info.Encoded} is not a whole number");
+            return Convert.ChangeType(value, wanted, CultureInfo.InvariantCulture);
+        }
+
+        private static bool IsWholeNumber(Type type) => Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.UInt64;
+
         private Type Resolve(ValueInfo info)
         {
             lock (_clrMdLock)
                 return _unifiedAppDomain.ResolveType(info.Type, info.Assembly);
+        }
+
+        /// <returns>The object to work on (null for static members) and its type</returns>
+        private (object Instance, Type Type) ToTarget(ValueInfo info)
+        {
+            if (info.Kind == ValueInfo.TypeRef)
+                return (null, Resolve(info));
+            object instance = ToObject(info, null) ?? throw new NullReferenceException("The target object is null");
+            return (instance, instance.GetType());
+        }
+
+        #endregion
+
+        #region Members
+
+        private sealed class Member
+        {
+            public string Name;
+            public FieldInfo Field;
+            public PropertyInfo Property;
+            public Type Type => Field?.FieldType ?? Property.PropertyType;
+            public bool IsStatic => Field?.IsStatic ?? (Property.GetMethod ?? Property.SetMethod).IsStatic;
+        }
+
+        /// <summary>
+        /// Fields and properties, most derived first. An auto-property is one member that has both: it can be read
+        /// from its field, without running code.
+        /// </summary>
+        private static IEnumerable<Member> MembersOf(Type type)
+        {
+            HashSet<string> seen = new();
+            for (Type level = type; level != null; level = level.BaseType)
+            {
+                Dictionary<string, FieldInfo> fields = new();
+                foreach (FieldInfo field in level.GetFields(Declared))
+                    fields[field.Name] = field;
+                foreach (PropertyInfo property in level.GetProperties(Declared))
+                {
+                    if (property.GetIndexParameters().Length > 0)
+                        continue;
+                    string backing = $"<{property.Name}>k__BackingField";
+                    fields.TryGetValue(backing, out FieldInfo field);
+                    fields.Remove(backing);
+                    if (seen.Add(property.Name))
+                        yield return new Member { Name = property.Name, Property = property, Field = field };
+                }
+                foreach (FieldInfo field in fields.Values)
+                {
+                    if (seen.Add(field.Name))
+                        yield return new Member { Name = field.Name, Field = field };
+                }
+            }
+        }
+
+        private static Member FindMember(Type type, string name) =>
+            MembersOf(type).FirstOrDefault(m => m.Name == name)
+            ?? throw new MissingMemberException($"{type.FullName} has no field or property named '{name}'");
+
+        private static object ReadMember(Member member, object instance, bool runGetters)
+        {
+            if (member.Field != null)
+                return member.Field.GetValue(member.Field.IsStatic ? null : instance);
+            if (member.Property.GetMethod == null)
+                throw new InvalidOperationException("This property can only be written");
+            if (!runGetters)
+                throw new InvalidOperationException(GetterNotRun);
+            return member.Property.GetValue(instance, null);
+        }
+
+        protected override ReadMembersResponse ReadMembers(ReadMembersRequest request)
+        {
+            ReadMembersResponse response = new();
+            foreach (ValueInfo targetInfo in request.Targets)
+            {
+                ObjectMembers result = new();
+                response.Results.Add(result);
+                try
+                {
+                    (object instance, Type type) = ToTarget(targetInfo);
+                    if (request.Members is { Count: > 0 })
+                    {
+                        foreach (string path in request.Members)
+                            result.Members.Add(ReadOne(path, instance, type, request.RunGetters));
+                    }
+                    else
+                    {
+                        foreach (Member member in MembersOf(type).Where(m => m.IsStatic == (instance == null)))
+                            result.Members.Add(ToMemberValue(member, () => ReadMember(member, instance, request.RunGetters)));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    result.Error = Explain(ex);
+                }
+            }
+            return response;
+        }
+
+        private MemberValue ReadOne(string path, object instance, Type type, bool runGetters)
+        {
+            try
+            {
+                string[] parts = path.Split('.');
+                for (int i = 0; i < parts.Length - 1; i++)
+                {
+                    instance = ReadMember(FindMember(type, parts[i]), instance, runGetters);
+                    if (instance == null)
+                        return new MemberValue { Name = path, Source = "field", Value = Describe(null) };
+                    type = instance.GetType();
+                }
+                Member member = FindMember(type, parts[parts.Length - 1]);
+                MemberValue value = ToMemberValue(member, () => ReadMember(member, instance, runGetters));
+                value.Name = path;
+                return value;
+            }
+            catch (Exception ex)
+            {
+                return new MemberValue { Name = path, Error = Explain(ex) };
+            }
+        }
+
+        private MemberValue ToMemberValue(Member member, Func<object> read)
+        {
+            MemberValue result = new()
+            {
+                Name = member.Name,
+                DeclaredType = member.Type.FullName ?? member.Type.Name,
+                Source = member.Field != null ? "field" : "property",
+                CanWrite = member.Property?.SetMethod != null || (member.Field != null && !member.Field.IsInitOnly && !member.Field.IsLiteral)
+            };
+            try
+            {
+                result.Value = Describe(read());
+            }
+            catch (Exception ex)
+            {
+                result.Error = Explain(ex);
+            }
+            return result;
+        }
+
+        protected override MemberValue WriteMember(WriteMemberRequest request)
+        {
+            (object instance, Type type) = ToTarget(request.Target);
+            Member member = FindMember(type, request.Member);
+            object value = ToObject(request.Value, member.Type);
+            if (member.Property?.SetMethod != null)
+                member.Property.SetValue(instance, value, null);
+            else if (member.Field != null)
+                member.Field.SetValue(instance, value);
+            else
+                throw new InvalidOperationException($"{request.Member} can't be written");
+            return ToMemberValue(member, () => ReadMember(member, instance, true));
+        }
+
+        protected override ReadItemsResponse ReadItems(ReadItemsRequest request)
+        {
+            object target = ToObject(request.Target, null);
+            if (target is not IEnumerable items)
+                throw new InvalidOperationException($"{target?.GetType().FullName ?? "null"} is not a collection");
+
+            ReadItemsResponse response = new()
+            {
+                Total = (target as ICollection)?.Count
+                        ?? target.GetType().GetProperty("Count", typeof(int))?.GetValue(target, null) as int?
+            };
+            int skipped = 0;
+            IEnumerator enumerator = items.GetEnumerator();
+            try
+            {
+                while (enumerator.MoveNext())
+                {
+                    if (skipped < request.Offset)
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    if (response.Items.Count == request.Count)
+                    {
+                        response.HasMore = true;
+                        break;
+                    }
+                    object item = enumerator.Current;
+                    ValueInfo info = Describe(item);
+                    if (request.Hold && info.Handle != 0)
+                        _handles.Hold(request.Session, item);
+                    response.Items.Add(info);
+                }
+            }
+            finally
+            {
+                (enumerator as IDisposable)?.Dispose();
+            }
+            return response;
+        }
+
+        private static string Explain(Exception ex)
+        {
+            while (ex is TargetInvocationException && ex.InnerException != null)
+                ex = ex.InnerException;
+            return ex.Message == GetterNotRun ? GetterNotRun : $"{ex.GetType().Name}: {ex.Message}";
         }
 
         #endregion
