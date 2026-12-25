@@ -12,6 +12,11 @@ namespace RemoteNET.Access
     {
         public ConnectionStrategy Strategy { get; set; } = ConnectionStrategy.Unknown;
         public string TargetDllToProxy { get; set; } = null;
+        /// <summary>
+        /// Where a new diver listens. Normally only this computer can reach it. With another address, like
+        /// <see cref="System.Net.IPAddress.Any"/>, other computers can too. They need its token.
+        /// </summary>
+        public System.Net.IPAddress ListenAddress { get; set; } = null;
 
         public static ConnectionConfig Default => new ConnectionConfig();
         public static ConnectionConfig DllInjection => new ConnectionConfig { Strategy = ConnectionStrategy.DllInjection };

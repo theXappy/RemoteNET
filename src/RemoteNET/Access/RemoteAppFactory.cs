@@ -168,6 +168,22 @@ namespace RemoteNET.Access
             return Register(machine.Open(attached, false), native ? machine.Open(attached, true) : null, $"{attached.Name} ({attached.Id}) on {machine.MachineName}");
         }
 
+        /// <summary>
+        /// Connects to a diver that runs already, by its address. Hooks and events only work when it's on this computer.
+        /// </summary>
+        /// <param name="port">The diver's port, which is the id of its process. Its native side is 2 above</param>
+        /// <param name="token">The diver's token. Can be left out for one that was started by the same user on this computer</param>
+        public static RemoteApp ConnectToDiver(string host, int port, RuntimeType runtime, string token = null)
+        {
+            if (token == null && System.Net.IPAddress.TryParse(host, out System.Net.IPAddress ip) && System.Net.IPAddress.IsLoopback(ip))
+            {
+                Process process = Process.GetProcesses().FirstOrDefault(p => (ushort)p.Id == port && DiverTokens.Load(p) != null);
+                token = process == null ? null : DiverTokens.Load(process);
+            }
+            DiverCommunicator Open(int offset) => new(host, port + offset, token: token);
+            return Register(Open(0), runtime == RuntimeType.Unmanaged ? Open(2) : null, $"the diver at {host}:{port}");
+        }
+
         private static RemoteApp Register(DiverCommunicator managed, DiverCommunicator native, string target)
         {
             RemoteAppsHub hub = new();
@@ -224,7 +240,7 @@ namespace RemoteNET.Access
             switch (config.Strategy)
             {
                 case ConnectionStrategy.DllInjection:
-                    InjectDiver(target, diverPort, targetDotNetVer, kit);
+                    InjectDiver(target, diverPort, targetDotNetVer, kit, config.ListenAddress);
                     break;
                 case ConnectionStrategy.DllHijack:
                     target = HijackDllAndRelaunch(target, kit, config.TargetDllToProxy);
@@ -299,14 +315,18 @@ namespace RemoteNET.Access
             return newProc;
         }
 
-        private static void InjectDiver(Process target, ushort diverPort, string targetDotNetVer, InjectionToolKit kit)
+        private static void InjectDiver(Process target, ushort diverPort, string targetDotNetVer, InjectionToolKit kit, System.Net.IPAddress listenAddress)
         {
             // Only programs that know this token can use the diver
             string token = DiverTokens.Create();
             DiverTokens.Save(target, token);
             string scubaDiverArgs = $"{diverPort}~token={token}";
+            if (listenAddress != null)
+                scubaDiverArgs += $"~listen={listenAddress}";
             if (target.IsUwpApp())
             {
+                if (listenAddress != null)
+                    throw new NotSupportedException("Store apps can't listen for other computers. Connect to them through rnet-server");
                 RunLifeboat(kit.LifeboatExePath, diverPort);
 
                 // Changing the ScubaDiver's argument so it knows to connect in "reverse"

@@ -15,14 +15,14 @@ namespace ScubaDiver;
 
 public static class RnetRequestsListenerFactory
 {
-    public static IRequestsListener Create(ushort port, bool reverse)
+    public static IRequestsListener Create(ushort port, bool reverse, IPAddress address = null)
     {
         if (reverse)
         {
             return new RnetReverseRequestsListener(port);
         }
 
-        return new RnetRequestsListener(port);
+        return new RnetRequestsListener(port, address);
     }
 }
 
@@ -135,10 +135,10 @@ public class RnetRequestsListener : IRequestsListener
 
     public event EventHandler<ScubaDiverMessage> RequestReceived;
 
-    public RnetRequestsListener(int listenPort)
+    public RnetRequestsListener(int listenPort, IPAddress address = null)
     {
-        // Local only: whoever reaches this port and has the token can run code in the target
-        _listener = new TcpListener(IPAddress.Loopback, listenPort);
+        // Local only, unless asked otherwise: whoever reaches this port and has the token can run code in the target
+        _listener = new TcpListener(address ?? IPAddress.Loopback, listenPort);
         Console.WriteLine($"[RnetRequestsListener] Created listener at http://127.0.01:{listenPort}/help");
     }
 

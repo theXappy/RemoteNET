@@ -116,6 +116,17 @@ namespace RemoteNET.RegressionTests
             CheckHook(app);
         }
 
+        [Test]
+        public void DiversCanBeUsedDirectly()
+        {
+            using (RemoteAppFactory.Connect(_server.Machine, _target.Process.Id, RuntimeType.Managed)) { }
+            int port = (ushort)_target.Process.Id;
+            using (RemoteApp app = RemoteAppFactory.ConnectToDiver("127.0.0.1", port, RuntimeType.Managed))
+                CheckHook(app);
+            Assert.That(() => RemoteAppFactory.ConnectToDiver("127.0.0.1", port, RuntimeType.Managed, "nonsense"),
+                Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.Unauthorized));
+        }
+
         private static void CheckHook(RemoteApp app)
         {
             CandidateObject found = app.QueryInstances("*.ShopService", false).First();
@@ -172,6 +183,23 @@ namespace RemoteNET.RegressionTests
     [TestFixture, Category("Regression"), Category("Msvc"), Category("Remote")]
     public class ProcessKindTests
     {
+        [Test]
+        public void DiversOnlyListenElsewhereWhenAsked()
+        {
+            using TargetProcess target = TargetProcess.Launch("MsvcShop");
+            // Another address of this computer, which doesn't make Windows Firewall ask
+            IPAddress address = IPAddress.Parse("127.0.0.7");
+            RemoteAppFactory.RunStrategy(target.Process, (ushort)target.Process.Id, new ConnectionConfig { Strategy = ConnectionStrategy.DllInjection, ListenAddress = address });
+            RemoteApp? app = null;
+            for (int i = 0; app == null; i++)
+            {
+                try { app = RemoteAppFactory.ConnectToDiver("127.0.0.7", (ushort)target.Process.Id, RuntimeType.Unmanaged); }
+                catch (ConnectException) when (i < 40) { Thread.Sleep(250); }
+            }
+            using (app)
+                Assert.That(app.QueryTypes("*!Shop::Inventory"), Is.Not.Empty);
+        }
+
         [Test]
         public void OnlyRealMsvcClassesCount()
         {
