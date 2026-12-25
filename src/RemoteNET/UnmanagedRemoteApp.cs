@@ -187,12 +187,6 @@ namespace RemoteNET
             _logger($"[GetRemoteObject] Enter with OORA");
 
 
-            if (oora.Type == typeof(CharStar).FullName)
-            {
-                _logger($"[GetRemoteObject] Enter with OORA -- CharStar shortcut");
-                return new RemoteCharStar(_hub[RuntimeType.Managed] as ManagedRemoteApp, oora.RemoteAddress, oora.EncodedObject);
-            }
-
             UnmanagedRemoteObject results = GetRemoteObject(oora.RemoteAddress, oora.Type);
             _logger($"[GetRemoteObject] Enter with OORA -- DONE");
             return results;
