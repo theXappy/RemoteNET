@@ -39,6 +39,26 @@ namespace ScubaDiver.API
         private ConcurrentHttpClient? _httpClient;
         private int _timeout;
 
+        private static readonly AsyncLocal<CancellationToken> _cancellation = new();
+
+        /// <summary>
+        /// Requests made by the current flow of code stop waiting for the diver when <paramref name="token"/> is
+        /// cancelled, until the returned object is disposed. This can't stop code that already runs in the target.
+        /// </summary>
+        public static IDisposable CancelRequestsWith(CancellationToken token)
+        {
+            CancellationToken previous = _cancellation.Value;
+            _cancellation.Value = token;
+            return new Restore(previous);
+        }
+
+        private sealed class Restore : IDisposable
+        {
+            private readonly CancellationToken _previous;
+            public Restore(CancellationToken previous) => _previous = previous;
+            public void Dispose() => _cancellation.Value = _previous;
+        }
+
         public DiverCommunicator(string hostname, int diverPort, int timeout = -1)
         {
             _hostname = hostname;
@@ -80,7 +100,7 @@ namespace ScubaDiver.API
             queryParams ??= new();
 
             HttpRequestSummary reqSummary = HttpRequestSummary.FromJson(path, queryParams, jsonBody);
-            HttpResponseSummary response = _httpClient.Send(reqSummary);
+            HttpResponseSummary response = _httpClient.Send(reqSummary, _cancellation.Value);
 
             if (response == null)
             {
@@ -108,6 +128,16 @@ namespace ScubaDiver.API
 
 
             return body;
+        }
+
+        /// <summary>
+        /// Sends a request whose body and response are both JSON
+        /// </summary>
+        /// <exception cref="RemoteException">The diver reported an error</exception>
+        public TResponse Request<TResponse>(string path, object body = null) where TResponse : class
+        {
+            string response = SendRequest(path, null, body == null ? null : JsonConvert.SerializeObject(body));
+            return JsonConvert.DeserializeObject<TResponse>(response);
         }
 
         public bool KillDiver()
