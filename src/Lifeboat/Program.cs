@@ -131,7 +131,7 @@ public class Program
         }
 
         Log("Waiting for diver...");
-        TcpListener listener = new TcpListener(IPAddress.Any, port);
+        TcpListener listener = new TcpListener(IPAddress.Loopback, port);
         listener.Start();
 
         while (true)

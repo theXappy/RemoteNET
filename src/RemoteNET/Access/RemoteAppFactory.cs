@@ -90,7 +90,9 @@ namespace RemoteNET.Access
             // Sometimes this will be the return value.
             // Sometimes it'll just assist our Unmanaged App (which will be the return value)
             RemoteAppsHub hub = new RemoteAppsHub();
-            DiverCommunicator managedCom = new DiverCommunicator(diverAddr, diverPort);
+            WaitForDiver(target, diverAddr, runtime == RuntimeType.Unmanaged ? diverPort + 2 : diverPort);
+            string token = DiverTokens.Load(target);
+            DiverCommunicator managedCom = new DiverCommunicator(diverAddr, diverPort, token: token);
             ManagedRemoteApp managedApp = null;
             if (managedCom.RegisterClient())
             {
@@ -108,7 +110,7 @@ namespace RemoteNET.Access
                     }
                     break;
                 case RuntimeType.Unmanaged:
-                    DiverCommunicator unmanagedCom = new DiverCommunicator(diverAddr, diverPort + 2);
+                    DiverCommunicator unmanagedCom = new DiverCommunicator(diverAddr, diverPort + 2, token: token);
                     if (unmanagedCom.RegisterClient())
                     {
                         var unmanagedApp = new UnmanagedRemoteApp(target, unmanagedCom, hub);
@@ -149,6 +151,20 @@ namespace RemoteNET.Access
                                $"{strategyInfo}\n" +
                                $"{diverStates}\n" +
                                $"{clientRegInfo}");
+        }
+
+        /// <summary>The injector returns before the diver is ready for connections. Give it time to start.</summary>
+        internal static bool WaitForDiver(Process target, string diverAddr, int port, CancellationToken cancellation = default)
+        {
+            Stopwatch elapsed = Stopwatch.StartNew();
+            while (elapsed.Elapsed < TimeSpan.FromSeconds(20) && !target.HasExited)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (DiverDiscovery.QueryStatus(target, diverAddr, port) == DiverState.Alive)
+                    return true;
+                Thread.Sleep(100);
+            }
+            return false;
         }
 
         private static Process RunStrategy(Process target, ushort diverPort, ConnectionConfig config)
@@ -239,7 +255,10 @@ namespace RemoteNET.Access
 
         private static void InjectDiver(Process target, ushort diverPort, string targetDotNetVer, InjectionToolKit kit)
         {
-            string scubaDiverArgs = diverPort.ToString();
+            // Only programs that know this token can use the diver
+            string token = DiverTokens.Create();
+            DiverTokens.Save(target, token);
+            string scubaDiverArgs = $"{diverPort}~token={token}";
             if (target.IsUwpApp())
             {
                 RunLifeboat(kit.LifeboatExePath, diverPort);

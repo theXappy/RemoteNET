@@ -137,7 +137,8 @@ public class RnetRequestsListener : IRequestsListener
 
     public RnetRequestsListener(int listenPort)
     {
-        _listener = new TcpListener(IPAddress.Any, listenPort);
+        // Local only: whoever reaches this port and has the token can run code in the target
+        _listener = new TcpListener(IPAddress.Loopback, listenPort);
         Console.WriteLine($"[RnetRequestsListener] Created listener at http://127.0.01:{listenPort}/help");
     }
 

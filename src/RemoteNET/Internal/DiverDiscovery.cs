@@ -32,7 +32,7 @@ namespace RemoteNET.Internal
 
         public static DiverState QueryStatus(Process target, string diverAddr, int diverPort)
         {
-            using DiverCommunicator com = new DiverCommunicator(diverAddr, diverPort, timeout: 500 /* ms */);
+            using DiverCommunicator com = new DiverCommunicator(diverAddr, diverPort, timeout: 500 /* ms */, token: DiverTokens.Load(target));
             bool diverPortIsUse = CheckPort(target, diverPort);
 
             if (diverPortIsUse)
