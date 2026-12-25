@@ -176,8 +176,14 @@ namespace RemoteNET.RegressionTests
             object? hookedArg = null;
             DynamifiedHookCallback hook = (HookContext context, dynamic instance, dynamic[] args, ref dynamic retValue) => hookedArg = args[0];
             _app.HookingManager.HookMethod(isNamed, HarmonyPatchPosition.Prefix, hook);
-            try { customer.Dynamify().IsNamed(name); }
-            finally { _app.HookingManager.UnhookMethod(isNamed, hook); }
+            try
+            {
+                customer.Dynamify().IsNamed(name);
+            }
+            finally
+            {
+                _app.HookingManager.UnhookMethod(isNamed, hook);
+            }
 
             Assert.That(hookedArg, Is.EqualTo(name).And.TypeOf<ulong>());
             Assert.That(_app.Marshal.PtrToStringAnsi(name), Is.EqualTo("Alice Cohen"));
