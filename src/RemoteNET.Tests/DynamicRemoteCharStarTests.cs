@@ -80,14 +80,14 @@ namespace RemoteNET.Tests
         }
 
         [Test]
-        public void TestToStringConversion()
+        public void TestToStringShowsAddressWithoutReadingMemory()
         {
             // No string read yet (and no app to read with): ToString must not read the target's memory,
             // because a `char*` is often a binary buffer.
-            dynamic proxy = new DynamicRemoteCharStar(null, 0x100, null);
+            dynamic unreadCharStar = new DynamicRemoteCharStar(null, 0x100, null);
 
-            string convertedString = proxy.ToString();
-            Assert.That(convertedString, Is.EqualTo("char* 0x0000000000000100"));
+            string description = unreadCharStar.ToString();
+            Assert.That(description, Is.EqualTo("char* 0x0000000000000100"));
         }
     }
 }
