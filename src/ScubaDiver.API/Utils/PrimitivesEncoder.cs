@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace ScubaDiver.API.Utils
@@ -25,7 +26,15 @@ namespace ScubaDiver.API.Utils
             if (t.IsPrimitiveEtc())
             {
                 // These types can just be ".Parse()"-ed back
-                return toEncode.ToString();
+                // Culture-independent, as the target and the client may use different ones ("1.5" and "1,5")
+                return toEncode switch
+                {
+                    // "R" and "O": every digit, so the same value comes back
+                    double d => d.ToString("R", CultureInfo.InvariantCulture),
+                    float f => f.ToString("R", CultureInfo.InvariantCulture),
+                    DateTime date => date.ToString("O", CultureInfo.InvariantCulture),
+                    _ => Convert.ToString(toEncode, CultureInfo.InvariantCulture)
+                };
             }
 
             if (toEncode is not Array enumerable)
@@ -111,6 +120,11 @@ namespace ScubaDiver.API.Utils
 
             if (resultType.IsPrimitiveEtc())
             {
+                if (resultType == typeof(DateTime))
+                    return DateTime.Parse(toDecode, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                var invariantParse = resultType.GetMethod("Parse", new[] { typeof(string), typeof(IFormatProvider) });
+                if (invariantParse != null)
+                    return invariantParse.Invoke(null, new object[] { toDecode, CultureInfo.InvariantCulture });
                 var parseMethod = resultType.GetMethod("Parse", new Type[1] { typeof(string) });
                 return parseMethod.Invoke(null, new object[] { toDecode });
             }

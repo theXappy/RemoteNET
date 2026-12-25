@@ -14,6 +14,7 @@ namespace RemoteNET
 {
     public class ManagedRemoteApp : RemoteApp
     {
+        private readonly TypesResolver _typesResolver = new();
         internal class RemoteObjectsCollection
         {
             // The WeakReferences are to RemoteObject
@@ -128,17 +129,8 @@ namespace RemoteNET
 
         public override IEnumerable<CandidateType> QueryTypes(string typeFullNameFilter)
         {
-            try
-            {
-                List<TypesDump.TypeIdentifiers> typeIdentifiers = _managedCommunicator.DumpTypes(typeFullNameFilter, out _).Types;
-                return TypesDumpHelpers.ToCandidateTypes(typeIdentifiers);
-            }
-            catch
-            {
-                // TODO:
-                Debug.WriteLine($"[{nameof(ManagedRemoteApp)}][{nameof(QueryTypes)}] Exception thrown when Querying for Type filter: {typeFullNameFilter}");
-                return new List<CandidateType>();
-            }
+            List<TypesDump.TypeIdentifiers> typeIdentifiers = _managedCommunicator.DumpTypes(typeFullNameFilter, out _).Types;
+            return TypesDumpHelpers.ToCandidateTypes(typeIdentifiers);
         }
 
         /// <summary>
@@ -168,7 +160,7 @@ namespace RemoteNET
         public override Type GetRemoteType(string typeFullName, string assembly = null)
         {
             // Easy case: Trying to resolve from cache or from local assemblies
-            var resolver = TypesResolver.Instance;
+            var resolver = _typesResolver;
             Type res = resolver.Resolve(assembly, typeFullName);
             if (res != null)
             {

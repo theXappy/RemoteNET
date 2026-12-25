@@ -237,6 +237,7 @@ namespace RemoteNET.RttiReflection
 
             Lazy<Type> CreateTypeFactory(string namespaceAndTypeName, string moduleName)
             {
+                var subTypes = _subTypesByApp.GetOrCreateValue(app);
                 // Get rid of '*' in pointers so it's NOT treated as a wildcard
                 string originalNamespaceAndTypeName = namespaceAndTypeName;
                 namespaceAndTypeName = namespaceAndTypeName.TrimEnd('*');
@@ -251,10 +252,10 @@ namespace RemoteNET.RttiReflection
                     if (_dotNetPrimitivesMap.TryGetValue(namespaceAndTypeName, out Type resultType))
                         return resultType;
 
-                    if (_shittyCache.TryGetValue(namespaceAndTypeName, out resultType))
+                    if (subTypes.TryGetValue(namespaceAndTypeName, out resultType))
                         return resultType;
 
-                    resultType = RttiTypesResolver.Instance.Resolve(moduleName, $"{moduleName}!{namespaceAndTypeName}");
+                    resultType = (app as UnmanagedRemoteApp)?.TypesResolver.Resolve(moduleName, $"{moduleName}!{namespaceAndTypeName}");
                     if (resultType != null)
                         return resultType;
 
@@ -307,7 +308,7 @@ namespace RemoteNET.RttiReflection
                         // OR and MORE LIKELY this is a pointer to some primitive.
                         // for example char* or int**.
                         Type temp = new DummyRttiType(originalNamespaceAndTypeName);
-                        _shittyCache[originalNamespaceAndTypeName] = temp;
+                        subTypes[originalNamespaceAndTypeName] = temp;
                         return temp;
                     }
                     if (possibleParamTypes.Length > 1)
@@ -315,7 +316,7 @@ namespace RemoteNET.RttiReflection
                         // We have multiple matches and all narrowing down logic failed.
                         // We're using a dummy.
                         Type temp = new DummyRttiType(originalNamespaceAndTypeName);
-                        _shittyCache[originalNamespaceAndTypeName] = temp;
+                        subTypes[originalNamespaceAndTypeName] = temp;
                         return temp;
                     }
 
@@ -335,7 +336,7 @@ namespace RemoteNET.RttiReflection
             }
         }
 
-        public static Dictionary<string, Type> _shittyCache = new Dictionary<string, Type>();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RemoteApp, System.Collections.Concurrent.ConcurrentDictionary<string, Type>> _subTypesByApp = new();
 
         // C++ types that were mapped to C# ones
         public static Dictionary<string, Type> _dotNetPrimitivesMap = new Dictionary<string, Type>()

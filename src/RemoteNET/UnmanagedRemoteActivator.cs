@@ -25,9 +25,9 @@ namespace RemoteNET
             ConstructorInfo[] ctors = type.GetConstructors();
             ConstructorInfo[] ctorsWithRightParamsCount = ctors.Where(ctor => ctor.GetParameters().Length == parameters.Length).ToArray();
             if (!ctorsWithRightParamsCount.Any())
-                throw new Exception("Could not find constructor with {parameters.Length} parameters");
+                throw new Exception($"Could not find constructor with {parameters.Length} parameters");
             if (ctorsWithRightParamsCount.Length > 1)
-                throw new Exception("Multiple constructors with {parameters.Length} parameters. Can't narrow down right now.");
+                throw new Exception($"Multiple constructors with {parameters.Length} parameters. Can't narrow down right now.");
 
             ConstructorInfo ctor = ctorsWithRightParamsCount.Single();
 
@@ -35,7 +35,7 @@ namespace RemoteNET
             // Allocate
             //
             nint buf = _app.Marshal.AllocHGlobalZero(4096); // TODO: Not a random size
-            object results = ctor.Invoke(buf, []);
+            object results = ctor.Invoke(buf, parameters);
 
             if (results is DynamicUnmanagedRemoteObject dro)
                 return dro.__ro as UnmanagedRemoteObject;

@@ -7,15 +7,10 @@ namespace RemoteNET.Internal.Reflection.DotNet
 {
     /// <summary>
     /// Resolves local and remote types. Contains a cache so the same TypeFullName object is returned for different
-    /// resolutions for the same remote type.
+    /// resolutions for the same remote type. Every app has its own: two targets can have different types with the same name.
     /// </summary>
     public class TypesResolver
     {
-        // Since the resolver works with a cache that should be global we make the whole class a singleton
-        public static TypesResolver Instance = new TypesResolver();
-
-        private TypesResolver() { }
-
         private readonly Dictionary<Tuple<string, string>, Type> _cache = new Dictionary<Tuple<string, string>, Type>();
 
         public void RegisterType(Type type)
