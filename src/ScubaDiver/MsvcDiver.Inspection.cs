@@ -119,7 +119,6 @@ namespace ScubaDiver
             null => new ValueInfo { Kind = ValueInfo.Null },
             NativeObject { Address: 0 } => new ValueInfo { Kind = ValueInfo.Null },
             NativeObject native => new ValueInfo { Kind = ValueInfo.Object, Type = native.TypeInfo.FullTypeName, Address = native.Address },
-            CharStar text => new ValueInfo { Kind = ValueInfo.Primitive, Type = typeof(UIntPtr).FullName, NativeType = "char*", Encoded = text.Address.ToString() },
             _ => DescribePrimitive(value)
         };
 
@@ -204,7 +203,6 @@ namespace ScubaDiver
                 return args[index] switch
                 {
                     NativeObject native => native.Address,
-                    CharStar text => text.Address,
                     var other => other
                 };
             }

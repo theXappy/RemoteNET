@@ -389,17 +389,9 @@ public static class DetoursMethodGenerator
             string argType = hookedFunc.Target.ArgTypes[argIndex];
             if (argType == "char*" || argType == "char *")
             {
-                if (arg != 0)
-                {
-                    // Only the address: a `char*` is often a binary buffer rather than a string, so reading it as a
-                    // NUL-terminated string here would show garbage, or run into unmapped memory and kill the target.
-                    // The client reads the bytes, or the string, when asked to.
-                    valueToAssign = new CharStar(arg, null);
-                }
-                else
-                {
-                    valueToAssign = arg;
-                }
+                // Only the address: a `char*` is often a binary buffer, so reading it as text here could run into
+                // unmapped memory. The client reads it when it wants to.
+                valueToAssign = (ulong)arg;
             }
             else if (argType.EndsWith('*'))
             {
