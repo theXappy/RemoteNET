@@ -187,8 +187,14 @@ namespace RemoteNET.Access
             if (app == null)
             {
                 string reason = "It didn't accept us as a client";
-                try { (native ?? managed).Request<ScubaDiver.API.Interactions.HelloResponse>("hello"); }
-                catch (Exception ex) { reason = ex.Message; }
+                try
+                {
+                    (native ?? managed).Request<ScubaDiver.API.Interactions.HelloResponse>("hello");
+                }
+                catch (Exception ex)
+                {
+                    reason = ex.Message;
+                }
                 bool token = reason.Contains("Unauthorized");
                 throw new ConnectException(token ? ConnectProblem.Unauthorized : ConnectProblem.NoAnswer,
                     token ? $"The token for {target} is missing or wrong" : $"Can't use {target}: {reason}");
