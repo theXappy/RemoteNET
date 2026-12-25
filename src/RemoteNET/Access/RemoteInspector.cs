@@ -80,6 +80,7 @@ namespace RemoteNET.Access
             });
 
         public ObserveResponse Observe(ObserveRequest request) => Send<ObserveResponse>("observe", request);
+        public ObserveResult AddRule(AddRuleRequest request) => Send<ObserveResult>("add_rule", request);
         /// <summary>Removes observers and rules. No tokens means all of this session's</summary>
         public void Unhook(params int[] tokens) => Send<object>("unhook", new TokensRequest { Tokens = tokens.ToList() });
         public PollCallsResponse PollCalls(int max = 1000, int waitMs = 0) =>

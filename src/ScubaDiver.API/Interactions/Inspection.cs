@@ -223,4 +223,28 @@ namespace ScubaDiver.API.Interactions
         /// <summary>Calls lost since the session started, because they came faster than they were read</summary>
         public long Dropped { get; set; }
     }
+
+    public class RuleCondition
+    {
+        /// <summary>"arg0", "this" or, on managed targets, a path like "this.Name"</summary>
+        public string Path { get; set; }
+        /// <summary>==, !=, &lt;, &lt;=, &gt;, &gt;=, contains</summary>
+        public string Op { get; set; }
+        public ValueInfo Value { get; set; }
+    }
+
+    /// <summary>
+    /// Changes calls inside the target, without a round trip to the client. All conditions must hold.
+    /// </summary>
+    public class AddRuleRequest : SessionRequest
+    {
+        public const string Skip = "skip";
+        public const string ReplaceResult = "result";
+
+        public ObserveTarget Method { get; set; }
+        public List<RuleCondition> Conditions { get; set; } = new();
+        public string Action { get; set; }
+        /// <summary>The result to return. Not needed for methods that return nothing</summary>
+        public ValueInfo Result { get; set; }
+    }
 }

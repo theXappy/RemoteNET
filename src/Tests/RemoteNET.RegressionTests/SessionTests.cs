@@ -230,6 +230,26 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
+        public void RulesChangeResultsOnlyWhenTheirConditionHolds()
+        {
+            ValueInfo cable = Find("Product", "Sku", "CB-004"), monitor = Find("Product", "Sku", "MN-003");
+            foreach (string action in new[] { AddRuleRequest.ReplaceResult, AddRuleRequest.Skip })
+            {
+                int token = Net.AddRule(new AddRuleRequest
+                {
+                    Method = Method("Product", "IsInStock"),
+                    Conditions = { new RuleCondition { Path = "this.Sku", Op = "==", Value = V("MN-003") } },
+                    Action = action,
+                    Result = V(true)
+                }).Token;
+                Assert.That(Plain(Net.Call(monitor, "IsInStock")), Is.EqualTo(true), action);
+                Net.Unhook(token);
+                Assert.That(Plain(Net.Call(monitor, "IsInStock")), Is.EqualTo(false), action + " must end when it is removed");
+            }
+            Assert.That(Plain(Net.Call(cable, "IsInStock")), Is.EqualTo(true));
+        }
+
+        [Test]
         public void PinnedObjectsKeepTheirAddress()
         {
             ValueInfo mouse = Find("Product", "Sku", "MS-002");
@@ -237,6 +257,17 @@ namespace RemoteNET.RegressionTests
             Net.Call(RemoteInspector.ToType("System.GC"), "Collect");
             Assert.That(Net.Pin(mouse).Single().Address, Is.EqualTo(pinned.Address));
             Assert.That(Session.Memory.Read(pinned.Address, 64), Has.Some.Not.EqualTo(0));
+        }
+
+        [Test]
+        public async Task EndingASessionRemovesItsHooksAndLeavesOthersAlone()
+        {
+            ValueInfo cable = Find("Product", "Sku", "CB-004");
+            RemoteSession second = await RemoteSession.ConnectAsync(Target.Process);
+            second.Managed.AddRule(new AddRuleRequest { Method = Method("Product", "IsInStock"), Action = AddRuleRequest.Skip, Result = V(false) });
+            Assert.That(Plain(Net.Call(cable, "IsInStock")), Is.EqualTo(false));
+            second.Dispose();
+            Assert.That(Plain(Net.Call(cable, "IsInStock")), Is.EqualTo(true));
         }
     }
 
@@ -265,6 +296,18 @@ namespace RemoteNET.RegressionTests
 
         private ulong AddressOf(string type, int index) => Target.StdoutLines.Select(l => l.Trim().Split(' '))
             .Where(p => p.Length == 3 && p[0] == "OBJ" && p[1] == type).Select(p => Convert.ToUInt64(p[2], 16)).ElementAt(index);
+
+        private ObserveTarget Method(string type, string name)
+        {
+            var method = Native.GetType(type, "MsvcShop.exe").Methods.First(m => m.Name == name);
+            return new ObserveTarget
+            {
+                TypeFullName = "MsvcShop.exe!" + type,
+                MethodName = name,
+                DecoratedName = method.DecoratedName,
+                ParametersTypeFullNames = method.Parameters.Select(p => p.FullTypeName).ToList()
+            };
+        }
 
         [Test]
         public void FindsExactlyTheLiveObjects()
@@ -299,6 +342,48 @@ namespace RemoteNET.RegressionTests
             ValueInfo target = Find("Shop::Product").Single(p => p.Address == keyboard);
             Assert.That(Int(Native.Call(target, "GetId")), Is.EqualTo(777));
             Session.Memory.Write(keyboard + (ulong)offset, BitConverter.GetBytes(101));
+        }
+
+        [Test]
+        public void TwoObserversOfOneMethodBothSeeTheWholeCall()
+        {
+            ValueInfo keyboard = Find("Shop::Product").Single(p => p.Address == AddressOf("Shop::Product", 0));
+            int[] tokens = Enumerable.Range(0, 2).Select(_ => Native.Observe(new ObserveRequest { Methods = { Method("Shop::Product", "GetStock") } }).Results.Single().Token).ToArray();
+            Native.Call(keyboard, "GetStock");
+            Native.Call(keyboard, "GetStock");
+            List<CallRecord> calls = Collect(Native, 4);
+            Native.Unhook(tokens);
+            Assert.That(calls.Select(c => c.Token), Is.EquivalentTo(tokens.Concat(tokens)));
+            Assert.That(calls.Select(c => c.Returned), Is.All.True);
+            Assert.That(calls.Select(c => c.DurationUs), Is.All.GreaterThanOrEqualTo(0));
+            Assert.That(calls.Select(c => c.Depth), Is.All.Zero);
+        }
+
+        [Test]
+        public void ObservesFunctionsThatReturnDoubles()
+        {
+            ValueInfo keyboard = Find("Shop::Product").Single(p => p.Address == AddressOf("Shop::Product", 0));
+            var result = Native.Observe(new ObserveRequest { Methods = { Method("Shop::Product", "PriceFor") } }).Results.Single();
+            Assert.That(result.Error, Is.Null);
+            Assert.That(Plain(Native.Call(keyboard, "PriceFor", new[] { V(3) })), Is.EqualTo(1049.70).Within(0.001), "A hook must not change the result");
+            CallRecord call = Collect(Native, 1).First();
+            Native.Unhook(result.Token);
+            Assert.That(call.This.Address, Is.EqualTo(keyboard.Address));
+            Assert.That(call.Returned, Is.True);
+            Assert.That(call.CausedBy, Is.EqualTo(Native.SessionId));
+            Assert.That(Plain(call.Result), Is.EqualTo(1049.70).Within(0.001));
+        }
+
+        [Test]
+        public void RulesReplaceIntegersAndDoubles()
+        {
+            ValueInfo keyboard = Find("Shop::Product").Single(p => p.Address == AddressOf("Shop::Product", 0));
+            int stock = Native.AddRule(new AddRuleRequest { Method = Method("Shop::Product", "GetStock"), Action = AddRuleRequest.Skip, Result = V(99) }).Token;
+            int price = Native.AddRule(new AddRuleRequest { Method = Method("Shop::Product", "PriceFor"), Action = AddRuleRequest.ReplaceResult, Result = V(1.25) }).Token;
+            Assert.That(Int(Native.Call(keyboard, "GetStock")), Is.EqualTo(99));
+            Assert.That(Plain(Native.Call(keyboard, "PriceFor", new[] { V(3) })), Is.EqualTo(1.25));
+            Native.Unhook(stock, price);
+            Assert.That(Int(Native.Call(keyboard, "GetStock")), Is.EqualTo(12));
         }
 
         [Test]
