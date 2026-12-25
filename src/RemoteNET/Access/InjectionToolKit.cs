@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Threading;
 
 namespace RemoteNET.Access;
 
@@ -171,63 +172,92 @@ public class InjectionToolKit
         LifeboatExePath = Path.Combine(lifeboatDestDirInfo.FullName, "Lifeboat.exe");
     }
 
-    private static void DumpZip(byte[] zip, DirectoryInfo scubaDestDirInfo, string subFolderInZip = null)
+    /// <summary>
+    /// Writes the files of a zip that aren't in the folder yet, or differ. Usually none are, so nothing touches the disk.
+    /// Other programs wait for this, and writing hundreds of files can take long when a virus scanner looks at each.
+    /// </summary>
+    private static void DumpZip(byte[] zip, DirectoryInfo destination, string subFolderInZip = null)
     {
-        // Temp dir to dump to before moving to app data (where it might have previously deployed files
-        // AND they might be in use by some application so they can't be overwritten)
-        Random rand = new Random();
-        var tempDir = Path.Combine(Path.GetTempPath(), rand.Next(100000).ToString());
-        DirectoryInfo tempDirInfo = new DirectoryInfo(tempDir);
-        if (tempDirInfo.Exists)
+        using ZipArchive archive = new(new MemoryStream(zip));
+        foreach (ZipArchiveEntry entry in archive.Entries)
         {
-            tempDirInfo.Delete(recursive: true);
+            string folder = Path.GetDirectoryName(entry.FullName);
+            if (entry.Name.Length == 0 || !string.Equals(folder, subFolderInZip ?? "", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string path = Path.Combine(destination.FullName, entry.Name);
+            FileInfo existing = new(path);
+            bool sameSize = existing.Exists && existing.Length == entry.Length;
+            using MemoryStream content = new((int)entry.Length);
+            using (Stream packed = entry.Open())
+                packed.CopyTo(content);
+            byte[] bytes = content.ToArray();
+            if (sameSize && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+                continue;
+
+            // Fails when a program uses the old file. Then the next folder is tried
+            File.Delete(path);
+            File.WriteAllBytes(path, bytes);
+            // So that Store apps can load it
+            PermissionsHelper.MakeUwpInjectable(path);
         }
-
-        tempDirInfo.Create();
-        using (var diverZipMemoryStream = new MemoryStream(zip))
-        {
-            ZipArchive diverZip = new ZipArchive(diverZipMemoryStream);
-            // This extracts the "Scuba" directory from the zip to *tempDir*
-            diverZip.ExtractToDirectory(tempDir);
-        }
-
-        // Going over unzipped files and checking which of those we need to copy to our AppData directory
-        DirectoryInfo dirToCopy = tempDirInfo;
-        if (subFolderInZip != null)
-        {
-            dirToCopy = new DirectoryInfo(Path.Combine(tempDir, subFolderInZip));
-        }
-
-        foreach (FileInfo fileInfo in dirToCopy.GetFiles())
-        {
-            string destPath = Path.Combine(scubaDestDirInfo.FullName, fileInfo.Name);
-            if (File.Exists(destPath))
-            {
-                string dumpedFileHash = HashUtils.FileSHA256(fileInfo.FullName);
-                string previousFileHash = HashUtils.FileSHA256(destPath);
-                if (dumpedFileHash == previousFileHash)
-                {
-                    // Skipping file because the previous version of it has the same hash
-                    continue;
-                }
-            }
-
-            // Moving file to our AppData directory
-            File.Delete(destPath);
-            fileInfo.MoveTo(destPath);
-            // Also set the copy's permissions so we can inject it into UWP apps
-            PermissionsHelper.MakeUwpInjectable(destPath);
-        }
-
-        // We are done with our temp directory
-        tempDirInfo.Delete(recursive: true);
     }
+
     public static InjectionToolKit GetKit(Process target, string targetDotNetVer)
     {
-        // Creating directory to dump the toolkit into: %localappdata%\RemoteNET
+        // Programs that connect at the same moment share these files. Without this, one could inject a file that another is replacing
+        using Mutex unpacking = new(false, @"Local\RemoteNET.InjectionToolKit");
+        bool owned = false;
+        try
+        {
+            try { owned = unpacking.WaitOne(TimeSpan.FromSeconds(15)); }
+            catch (AbandonedMutexException) { owned = true; }
+            return UnpackKit(target, targetDotNetVer);
+        }
+        finally
+        {
+            if (owned)
+                unpacking.ReleaseMutex();
+        }
+    }
+
+    private static readonly Lazy<string> _version = new(() =>
+    {
+        byte[][] files = { Resources.ScubaDivers, Resources.Lifeboat, Resources.Injector, Resources.Injector_x64,
+            Resources.UnmanagedAdapterDLL, Resources.UnmanagedAdapterDLL_x64, Resources.InjectableDummy };
+        return HashUtils.BufferSHA256(files.SelectMany(f => System.Text.Encoding.ASCII.GetBytes(HashUtils.BufferSHA256(f))).ToArray()).Substring(0, 8).ToLowerInvariant();
+    });
+
+    /// <summary>Files of versions that nobody connected with for two weeks, unless a program still has them loaded</summary>
+    private static void DeleteUnused(string root)
+    {
+        if (!Directory.Exists(root))
+            return;
+        foreach (string folder in Directory.GetDirectories(root, "v-*"))
+        {
+            if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(folder) < TimeSpan.FromDays(14))
+                continue;
+            try
+            {
+                foreach (string file in Directory.GetFiles(folder, "*.dll", SearchOption.AllDirectories))
+                    new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Still in use
+            }
+        }
+    }
+
+    private static InjectionToolKit UnpackKit(Process target, string targetDotNetVer)
+    {
+        // Creating directory to dump the toolkit into: %localappdata%\RemoteNET\v-<version>
+        // Each version has its own. Otherwise one could replace the files that another is about to inject
         string locaAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string assemblyName = typeof(ManagedRemoteApp).Assembly.GetName().Name;
-        string baseToolKitDir = Path.Combine(locaAppData, assemblyName);
+        string baseToolKitDir = Path.Combine(locaAppData, assemblyName, "v-" + _version.Value);
+        if (!Directory.Exists(baseToolKitDir))
+            DeleteUnused(Path.Combine(locaAppData, assemblyName));
 
         for (int i = 0; i < 10; i++)
         {
@@ -239,7 +269,9 @@ public class InjectionToolKit
 
             try
             {
-                return new InjectionToolKit(toolKitDir, target.Is64Bit(), targetDotNetVer);
+                InjectionToolKit kit = new(toolKitDir, target.Is64Bit(), targetDotNetVer);
+                Directory.SetLastWriteTimeUtc(toolKitDir, DateTime.UtcNow);
+                return kit;
             }
             catch (IOException)
             {
