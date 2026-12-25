@@ -350,7 +350,7 @@ namespace RemoteNET.RttiReflection
             ["double"] = typeof(double),
             ["void"] = typeof(void),
             ["void*"] = typeof(ulong),
-            ["char*"] = typeof(CharStar),
+            ["char*"] = typeof(ulong),
             ["int64_t"] = typeof(long),
             ["uint64_t"] = typeof(ulong),
             ["int32_t"] = typeof(int),

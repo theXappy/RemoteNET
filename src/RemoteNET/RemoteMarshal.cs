@@ -92,6 +92,8 @@ public class RemoteMarshal
         return _remotePtrToStringAnsi.Invoke(null, [ptr]) as string;
     }
 
+    public string PtrToStringAnsi(ulong address) => PtrToStringAnsi((nint)address);
+
 
     public nuint CreateRemoteString(string s, Encoding encoding = null)
     {
