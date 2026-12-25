@@ -128,4 +128,16 @@ namespace ScubaDiver.API.Interactions
         public bool HasMore { get; set; }
         public List<ValueInfo> Items { get; set; } = new();
     }
+
+    public class CallRequest : SessionRequest
+    {
+        /// <summary>The object, or a <see cref="ValueInfo.TypeRef"/> for a static method</summary>
+        public ValueInfo Target { get; set; }
+        public string Method { get; set; }
+        /// <summary>Optional. Full parameter type names, to choose between overloads</summary>
+        public List<string> ParameterTypes { get; set; }
+        public List<ValueInfo> Args { get; set; } = new();
+        /// <summary>Run on the UI thread of the target (WPF and WinForms)</summary>
+        public bool OnUiThread { get; set; }
+    }
 }

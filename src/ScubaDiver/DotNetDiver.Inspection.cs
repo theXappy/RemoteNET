@@ -430,5 +430,152 @@ namespace ScubaDiver
         }
 
         #endregion
+
+        #region Calls
+
+        protected override ValueInfo Call(CallRequest request)
+        {
+            (object instance, Type type) = ToTarget(request.Target);
+            (MethodBase method, object[] args) = ChooseOverload(type, instance == null, request);
+
+            Func<object> call = () =>
+            {
+                HarmonyWrapper.Instance.AllowFrameworkThreadToTrigger(Thread.CurrentThread.ManagedThreadId);
+                try
+                {
+                    return method is ConstructorInfo constructor ? constructor.Invoke(args) : method.Invoke(instance, args);
+                }
+                finally
+                {
+                    HarmonyWrapper.Instance.UnregisterFrameworkThread(Thread.CurrentThread.ManagedThreadId);
+                }
+            };
+            object result = request.OnUiThread
+                ? RunOnUiThread(instance, () => RunAsCaller(request.Session, call))
+                : call();
+
+            if (method is MethodInfo info && info.ReturnType == typeof(void))
+                return new ValueInfo { Kind = ValueInfo.Void };
+            ValueInfo described = Describe(result);
+            // Often nothing in the target refers to a result, so it's held until the client releases it
+            if (described.Handle != 0)
+                _handles.Hold(request.Session, result);
+            return described;
+        }
+
+        private (MethodBase Method, object[] Args) ChooseOverload(Type type, bool isStatic, CallRequest request)
+        {
+            List<MethodBase> sameName = new();
+            if (request.Method == ".ctor")
+            {
+                sameName.AddRange(type.GetConstructors(Declared).Where(c => !c.IsStatic));
+            }
+            else
+            {
+                for (Type level = type; level != null; level = level.BaseType)
+                    sameName.AddRange(level.GetMethods(Declared).Where(m => m.Name == request.Method && m.IsStatic == isStatic));
+            }
+            if (sameName.Count == 0)
+                throw new MissingMethodException($"{type.FullName} has no {(isStatic ? "static " : "")}method named '{request.Method}'");
+
+            (MethodBase Method, object[] Args, int Score)? best = null;
+            string problem = null;
+            foreach (MethodBase candidate in sameName)
+            {
+                ParameterInfo[] parameters = candidate.GetParameters();
+                if (request.ParameterTypes != null &&
+                    !parameters.Select(p => p.ParameterType).Zip(request.ParameterTypes, (t, name) => t.FullName == name || t.Name == name).All(ok => ok))
+                    continue;
+                if (request.ParameterTypes != null && request.ParameterTypes.Count != parameters.Length)
+                    continue;
+                if (request.Args.Count > parameters.Length || parameters.Skip(request.Args.Count).Any(p => !p.HasDefaultValue))
+                {
+                    problem ??= $"it takes {parameters.Length} arguments, not {request.Args.Count}";
+                    continue;
+                }
+                if (candidate.ContainsGenericParameters)
+                {
+                    problem ??= "calling generic methods is not supported here";
+                    continue;
+                }
+
+                try
+                {
+                    object[] args = new object[parameters.Length];
+                    int score = 0;
+                    for (int i = 0; i < args.Length; i++)
+                    {
+                        if (i >= request.Args.Count)
+                        {
+                            args[i] = parameters[i].DefaultValue;
+                            continue;
+                        }
+                        Type wanted = parameters[i].ParameterType.IsByRef ? parameters[i].ParameterType.GetElementType() : parameters[i].ParameterType;
+                        args[i] = ToObject(request.Args[i], wanted);
+                        score += request.Args[i].Type == wanted.FullName ? 3 : wanted == typeof(object) ? 0 : 1;
+                    }
+                    // The first (most derived) method wins a tie: that's the override
+                    if (best == null || score > best.Value.Score)
+                        best = (candidate, args, score);
+                }
+                catch (Exception ex) when (ex is not ObjectGoneException)
+                {
+                    problem = ex.GetBaseException().Message;
+                }
+            }
+
+            if (best == null)
+            {
+                string overloads = string.Join("; ", sameName.Select(m =>
+                    $"{m.Name}({string.Join(", ", m.GetParameters().Select(p => $"{p.ParameterType.Name} {p.Name}"))})").Distinct());
+                throw new MissingMethodException($"Can't call {request.Method}: {problem ?? "no overload has these parameter types"}. Overloads: {overloads}");
+            }
+            return (best.Value.Method, best.Value.Args);
+        }
+
+        /// <summary>WPF and WinForms objects can only be used from the thread that created them</summary>
+        private static object RunOnUiThread(object instance, Func<object> action)
+        {
+            object dispatcher = instance?.GetType().GetProperty("Dispatcher")?.GetValue(instance, null);
+            if (dispatcher == null && instance?.GetType().GetMethod("BeginInvoke", new[] { typeof(Delegate) }) != null)
+                dispatcher = instance;
+            if (dispatcher == null)
+            {
+                Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+                object wpfApp = assemblies.FirstOrDefault(a => a.GetName().Name == "PresentationFramework")
+                    ?.GetType("System.Windows.Application")?.GetProperty("Current")?.GetValue(null, null);
+                dispatcher = wpfApp?.GetType().GetProperty("Dispatcher")?.GetValue(wpfApp, null);
+                if (dispatcher == null)
+                {
+                    IEnumerable forms = assemblies.FirstOrDefault(a => a.GetName().Name == "System.Windows.Forms")
+                        ?.GetType("System.Windows.Forms.Application")?.GetProperty("OpenForms")?.GetValue(null, null) as IEnumerable;
+                    dispatcher = forms?.Cast<object>().FirstOrDefault();
+                }
+            }
+            if (dispatcher == null)
+                throw new InvalidOperationException("The target has no UI thread that we know of (WPF or WinForms)");
+
+            // The exception is carried back by hand: WPF would otherwise report it to the application first
+            Exception error = null;
+            Func<object> guarded = () =>
+            {
+                try
+                {
+                    return action();
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                    return null;
+                }
+            };
+            MethodInfo invoke = dispatcher.GetType().GetMethod("Invoke", new[] { typeof(Delegate), typeof(object[]) });
+            object result = invoke.Invoke(dispatcher, new object[] { guarded, new object[0] });
+            if (error != null)
+                throw new TargetInvocationException(error);
+            return result;
+        }
+
+        #endregion
     }
 }

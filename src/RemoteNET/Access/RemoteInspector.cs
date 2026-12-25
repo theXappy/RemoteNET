@@ -66,6 +66,17 @@ namespace RemoteNET.Access
         public ReadItemsResponse ReadItems(ValueInfo target, int offset = 0, int count = 100, bool hold = false) =>
             Send<ReadItemsResponse>("read_items", new ReadItemsRequest { Target = target, Offset = offset, Count = count, Hold = hold });
 
+        public ValueInfo Call(ValueInfo target, string method, IEnumerable<ValueInfo> args = null,
+            IEnumerable<string> parameterTypes = null, bool onUiThread = false) =>
+            Send<ValueInfo>("call", new CallRequest
+            {
+                Target = target,
+                Method = method,
+                Args = args?.ToList() ?? new List<ValueInfo>(),
+                ParameterTypes = parameterTypes?.ToList(),
+                OnUiThread = onUiThread
+            });
+
         public static ValueInfo ToValue(object value) => value switch
         {
             null => new ValueInfo { Kind = ValueInfo.Null },
