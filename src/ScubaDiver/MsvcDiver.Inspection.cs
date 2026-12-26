@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using ScubaDiver.API;
 using ScubaDiver.API.Interactions;
 using ScubaDiver.API.Interactions.Dumps;
@@ -239,7 +240,7 @@ namespace ScubaDiver
         /// union) in the place of the return type is how MSVC mangles them. Pointers and references look different.
         /// </summary>
         private static bool ReturnsClassByValue(string mangledName) =>
-            mangledName != null && System.Text.RegularExpressions.Regex.IsMatch(mangledName, @"@@[A-Z]{2,4}\?[A-D][VUT]");
+            mangledName != null && Regex.IsMatch(mangledName, @"@@[A-Z]{2,4}\?[A-D][VUT]");
 
         #endregion
     }
