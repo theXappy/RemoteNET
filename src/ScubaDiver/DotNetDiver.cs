@@ -24,7 +24,7 @@ using Exception = System.Exception;
 
 namespace ScubaDiver
 {
-    public class DotNetDiver : DiverBase
+    public partial class DotNetDiver : DiverBase
     {
         // Runtime analysis and exploration fields
         private readonly object _clrMdLock = new();
