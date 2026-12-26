@@ -5,9 +5,9 @@ using RemoteNET.Processes;
 
 namespace RemoteNET.Server
 {
-    // What rnet-server and its clients send each other: HTTP with JSON, one port for everything.
+    // What rnet-server and its clients send each other: HTTP with JSON.
     // A server for another system needs /hello, /processes and /inspect to be a process lister.
-    // /attach, /wait and /tunnel make its processes connectable. The rest is optional.
+    // /attach and /wait make its processes connectable: clients then talk to the divers directly. The rest is optional.
 
     public sealed record ServerHello
     {
