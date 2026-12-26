@@ -62,7 +62,7 @@ namespace RemoteNET.Access
         /// <summary>The native side. Null when the target's .NET version is too old for it</summary>
         public RemoteInspector Native { get; }
         public RemoteInspector Main => IsNativeTarget ? Native : Managed;
-        public RemoteMemory Memory { get; }
+        public IProcessMemory Memory { get; }
 
         /// <summary>Raised once, when the target ends or its diver stops answering</summary>
         public event Action<string> Lost;
@@ -70,7 +70,7 @@ namespace RemoteNET.Access
         private RemoteSession(Process process, AttachedProcess target, RemoteInspector managed, RemoteInspector native)
         {
             (_process, _target, Managed, Native) = (process, target, managed, native);
-            Memory = new RemoteMemory(target.Id);
+            Memory = new LocalProcessMemory(target.Id);
             _keepAlive = new Timer(_ => KeepAlive(), null, 5000, 5000);
         }
 
