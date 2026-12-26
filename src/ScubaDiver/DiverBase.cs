@@ -35,11 +35,6 @@ namespace ScubaDiver
         private readonly ConcurrentDictionary<IPEndPoint, bool> _deadHookClients = new();
         protected readonly HookingCenter _hookingCenter;
 
-        /// <summary>
-        /// Clients must send this with every request but /ping. Null turns the check off.
-        /// </summary>
-        public string Token { get; set; }
-
         public DiverBase(IRequestsListener listener)
         {
             _listener = listener;
@@ -177,13 +172,6 @@ namespace ScubaDiver
 
         private void HandleDispatchedRequest(object obj, ScubaDiverMessage request)
         {
-            if (Token != null && request.UrlAbsolutePath != "/ping" &&
-                !DiverTokens.Matches(Token, request.QueryString.Get(DiverTokens.QueryParameter)))
-            {
-                request.ResponseSender(QuickError("Unauthorized: missing or wrong token"));
-                return;
-            }
-
             // Check if the "debug" query parameter is set. If so, launch the debugger
             if (request.QueryString.Get("debug") == "1")
             {
