@@ -9,14 +9,14 @@ using ScubaDiver.API.Interactions;
 
 namespace RemoteNET.RegressionTests
 {
-    /// <summary>Launches a target and opens a <see cref="RemoteSession"/> to it</summary>
+    /// <summary>Launches a target and opens a <see cref="TargetSession"/> to it</summary>
     public abstract class SessionFixture
     {
         protected abstract string TargetName { get; }
         protected TargetProcess Target = null!;
-        protected RemoteSession Session = null!;
+        protected TargetSession Session = null!;
 
-        protected virtual Task<RemoteSession> Open(Process target) => RemoteSession.ConnectAsync(target);
+        protected virtual async Task<TargetSession> Open(Process target) => await LocalTargetSession.ConnectAsync(target);
 
         [OneTimeSetUp]
         public async Task Connect()
@@ -256,7 +256,7 @@ namespace RemoteNET.RegressionTests
         public async Task EndingASessionRemovesItsHooksAndLeavesOthersAlone()
         {
             ValueInfo cable = Find("Product", "Sku", "CB-004");
-            RemoteSession second = await RemoteSession.ConnectAsync(Target.Process);
+            LocalTargetSession second = await LocalTargetSession.ConnectAsync(Target.Process);
             second.Managed.AddRule(new AddRuleRequest { Method = Method("Product", "IsInStock"), Action = AddRuleRequest.Skip, Result = V(false) });
             Assert.That(Plain(Net.Call(cable, "IsInStock")), Is.EqualTo(false));
             second.Dispose();
