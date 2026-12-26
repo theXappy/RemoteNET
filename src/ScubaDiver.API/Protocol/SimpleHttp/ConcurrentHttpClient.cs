@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -78,7 +79,8 @@ namespace ScubaDiver.API.Protocol.SimpleHttp
 
                 if (!_autoResetEvents.TryRemove(id, out AutoResetEvent? are))
                 {
-                    throw new Exception($"Responses reader: No AutoResetEvent found for requestID: {id}. Response: " + resp);
+                    // The sender was cancelled and no longer waits for this response
+                    continue;
                 }
 
                 if (_responses.TryGetValue(id, out var existing))
@@ -100,7 +102,7 @@ namespace ScubaDiver.API.Protocol.SimpleHttp
             }
         }
 
-        public HttpResponseSummary Send(HttpRequestSummary request)
+        public HttpResponseSummary Send(HttpRequestSummary request, CancellationToken cancellation = default)
         {
             if (!_readerReady.WaitOne(TimeSpan.FromSeconds(10)))
                 throw new Exception("Reader didn't start in 10 seconds.");
@@ -111,12 +113,32 @@ namespace ScubaDiver.API.Protocol.SimpleHttp
             string myId = Interlocked.Increment(ref _nextId).ToString();
             request.QueryString.Add("requestId", myId);
             _autoResetEvents[myId] = are;
+            if (!_isReaderAlive)
+            {
+                // The connection dropped after the check above, so nobody would signal us
+                _autoResetEvents.TryRemove(myId, out _);
+                throw new IOException("The connection to the diver was lost.");
+            }
 
             // Send
             _requests.Add(request);
 
             // Wait for response
-            are.WaitOne();
+            if (cancellation.CanBeCanceled)
+            {
+                if (WaitHandle.WaitAny(new[] { are, cancellation.WaitHandle }) == 1)
+                {
+                    _autoResetEvents.TryRemove(myId, out _);
+                    _responses.TryRemove(myId, out _);
+                    throw new OperationCanceledException("Stopped waiting for the diver.", cancellation);
+                }
+            }
+            else
+            {
+                are.WaitOne();
+            }
+            if (!_isReaderAlive && !_responses.ContainsKey(myId))
+                throw new IOException("The connection to the diver was lost.");
             if (!_responses.TryRemove(myId, out HttpResponseSummary val))
                 throw new Exception("AutoResetEvent was signaled but a response wasn't found in the responses dict.");
 

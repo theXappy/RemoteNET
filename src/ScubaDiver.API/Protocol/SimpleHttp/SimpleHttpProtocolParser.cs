@@ -59,63 +59,46 @@ namespace ScubaDiver.API.Protocol.SimpleHttp
             return (T)res;
         }
 
-        public static void ReadHttpMessageFromStream(Stream input, MemoryStream output)
+        public static void ReadHttpMessageFromStream(Stream input, MemoryStream output, int limit = int.MaxValue)
         {
-            int byteRead;
-            StringBuilder headerBuilder = new StringBuilder();
-            bool contentLengthFound = false;
-            int contentLength = 0;
-
-            while ((byteRead = input.ReadByte()) != -1)
+            // The header ends at the first empty line. Bytes are read one at a time because messages share the stream.
+            byte[] terminator = { (byte)'\r', (byte)'\n', (byte)'\r', (byte)'\n' };
+            int matched = 0;
+            while (matched < terminator.Length)
             {
-                output.WriteByte((byte)byteRead);
-                headerBuilder.Append((char)byteRead);
-
-                string header = headerBuilder.ToString();
-
-                if (!contentLengthFound && header.Contains("Content-Length"))
-                {
-                    int lengthIndex = header.IndexOf("Content-Length");
-                    int colonsIndex = header.IndexOf(':', lengthIndex);
-                    int valueStartIndex = colonsIndex + 1;
-                    int valueEndIndex = header.IndexOf('\r', valueStartIndex);
-
-                    if (colonsIndex != -1 && valueStartIndex < valueEndIndex) // Ensure value exists
-                    {
-                        string lengthString = header.Substring(valueStartIndex, valueEndIndex - valueStartIndex).Trim();
-                        contentLength = int.Parse(lengthString);
-                        contentLengthFound = true;
-                    }
-                }
-
-                if (header.EndsWith("\r\n\r\n"))
-                {
-                    if (contentLengthFound)
-                    {
-                        byte[] bodyBuffer = new byte[contentLength];
-                        int bytesRead = 0;
-
-                        while (bytesRead < contentLength)
-                        {
-                            int bytesReadThisTime = input.Read(bodyBuffer, bytesRead, contentLength - bytesRead);
-                            if (bytesReadThisTime == 0)
-                            {
-                                throw new IOException("Unexpected end of stream while reading request body.");
-                            }
-                            bytesRead += bytesReadThisTime;
-
-                        }
-
-                        output.Write(bodyBuffer, 0, contentLength);
-                    }
-
-                    // Success
-                    return;
-                }
+                int current = input.ReadByte();
+                if (current == -1)
+                    throw new IOException("Unexpected end of stream while reading request header.");
+                output.WriteByte((byte)current);
+                if (output.Length > limit)
+                    throw new IOException("The message is too long.");
+                if (current == terminator[matched])
+                    matched++;
+                else
+                    matched = current == terminator[0] ? 1 : 0;
             }
 
-            // Failure 
-            throw new IOException("Unexpected end of stream while reading request header.");
+            int contentLength = 0;
+            string header = Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length);
+            foreach (string line in header.Split('\n'))
+            {
+                int colon = line.IndexOf(':');
+                if (colon > 0 && line.Substring(0, colon).Trim().Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+                    contentLength = int.Parse(line.Substring(colon + 1).Trim());
+            }
+
+            if (contentLength < 0 || contentLength > limit)
+                throw new IOException("The message is too long.");
+            byte[] body = new byte[contentLength];
+            int bytesRead = 0;
+            while (bytesRead < contentLength)
+            {
+                int bytesReadThisTime = input.Read(body, bytesRead, contentLength - bytesRead);
+                if (bytesReadThisTime == 0)
+                    throw new IOException("Unexpected end of stream while reading request body.");
+                bytesRead += bytesReadThisTime;
+            }
+            output.Write(body, 0, contentLength);
         }
 
         public static void WriteRequest(NetworkStream networkStream, HttpRequestSummary summary) => Write(networkStream, summary);
