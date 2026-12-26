@@ -5,12 +5,14 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using RemoteNET.Common;
 using RemoteNET.Internal.Reflection;
 using RemoteNET.Internal.Reflection.DotNet;
 using RemoteNET.Internal.Reflection.Rtti;
 using ScubaDiver.API;
 using ScubaDiver.API.Interactions.Dumps;
+using TypesByName = System.Collections.Concurrent.ConcurrentDictionary<string, System.Type>;
 
 namespace RemoteNET.RttiReflection
 {
@@ -336,7 +338,7 @@ namespace RemoteNET.RttiReflection
             }
         }
 
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RemoteApp, System.Collections.Concurrent.ConcurrentDictionary<string, Type>> _subTypesByApp = new();
+        private static readonly ConditionalWeakTable<RemoteApp, TypesByName> _subTypesByApp = new();
 
         // C++ types that were mapped to C# ones
         public static Dictionary<string, Type> _dotNetPrimitivesMap = new Dictionary<string, Type>()
