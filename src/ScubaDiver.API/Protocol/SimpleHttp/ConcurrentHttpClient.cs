@@ -39,9 +39,10 @@ namespace ScubaDiver.API.Protocol.SimpleHttp
 
             _readerReady = new ManualResetEvent(false);
             _readerCancellationTokenSource = new CancellationTokenSource();
-            _reader = Task.Run(DoRead, _readerCancellationTokenSource.Token);
+            // These block all the time. On the thread pool they would starve the rest, first of all on computers with few cores
+            _reader = Task.Factory.StartNew(DoRead, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             _writerCancellationTokenSource = new CancellationTokenSource();
-            _writer = Task.Run(DoWrite, _writerCancellationTokenSource.Token);
+            _writer = Task.Factory.StartNew(DoWrite, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
         private void DoWrite()
