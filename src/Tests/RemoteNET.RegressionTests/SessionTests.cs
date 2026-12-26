@@ -8,14 +8,14 @@ using ScubaDiver.API.Interactions;
 
 namespace RemoteNET.RegressionTests
 {
-    /// <summary>Launches a target and opens a <see cref="RemoteSession"/> to it</summary>
+    /// <summary>Launches a target and opens a <see cref="TargetSession"/> to it</summary>
     public abstract class SessionFixture
     {
         protected abstract string TargetName { get; }
         protected TargetProcess Target = null!;
-        protected RemoteSession Session = null!;
+        protected TargetSession Session = null!;
 
-        protected virtual Task<RemoteSession> Open(Process target) => RemoteSession.ConnectAsync(target);
+        protected virtual async Task<TargetSession> Open(Process target) => await LocalTargetSession.ConnectAsync(target);
 
         [OneTimeSetUp]
         public async Task Connect()
