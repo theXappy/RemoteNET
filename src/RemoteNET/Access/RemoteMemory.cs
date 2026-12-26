@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using RemoteNET.Processes;
 
 namespace RemoteNET.Access
 {
@@ -30,11 +31,11 @@ namespace RemoteNET.Access
         [DllImport("kernel32.dll")]
         private static extern bool GetExitCodeProcess(IntPtr process, out uint code);
 
-        private readonly RemoteNET.Processes.RemoteMachine _machine;
+        private readonly RemoteMachine _machine;
         private readonly int _processId;
 
         /// <summary>Memory of a process on another computer</summary>
-        internal RemoteMemory(RemoteNET.Processes.RemoteMachine machine, int processId) => (_machine, _processId) = (machine, processId);
+        internal RemoteMemory(RemoteMachine machine, int processId) => (_machine, _processId) = (machine, processId);
 
         internal bool HasExited => !GetExitCodeProcess(_process, out uint code) || code != 259 /* STILL_ACTIVE */;
 

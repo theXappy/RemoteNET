@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using RemoteNET.Processes;
@@ -154,7 +157,7 @@ namespace RemoteNET.Access
         /// <summary>Looks at a file next to one that the target has loaded</summary>
         /// <returns>Null when there is no such file</returns>
         public TargetFile DescribeFile(string path, bool hash = false) => Machine != null ? Machine.Describe(ProcessId, path, hash)
-            : System.IO.File.Exists(path) ? TargetFiles.Describe(path, hash) : null;
+            : File.Exists(path) ? TargetFiles.Describe(path, hash) : null;
 
         /// <summary>
         /// Makes a file of the target available here: the file itself, or a copy when the target runs on another computer.
@@ -164,20 +167,20 @@ namespace RemoteNET.Access
         public string GetFile(string path)
         {
             if (Machine == null)
-                return System.IO.File.Exists(path) ? path : null;
+                return File.Exists(path) ? path : null;
             TargetFile file = Machine.Describe(ProcessId, path, false);
             if (file == null)
                 return null;
-            string which = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            string which = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                 $"{Machine.MachineName}|{path.ToLowerInvariant()}|{file.Size}|{file.Modified.Ticks}"))).Substring(0, 24);
-            string copy = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            string copy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "RemoteNET", "files", which, path.Substring(path.LastIndexOf('\\') + 1));
-            if (!System.IO.File.Exists(copy))
+            if (!File.Exists(copy))
             {
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(copy));
+                Directory.CreateDirectory(Path.GetDirectoryName(copy));
                 string part = copy + "." + Guid.NewGuid().ToString("N");
-                System.IO.File.WriteAllBytes(part, Machine.Download(ProcessId, path));
-                System.IO.File.Move(part, copy, true);
+                File.WriteAllBytes(part, Machine.Download(ProcessId, path));
+                File.Move(part, copy, true);
             }
             return copy;
         }
