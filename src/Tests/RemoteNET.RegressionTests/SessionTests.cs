@@ -3,9 +3,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using RemoteNET.Access;
-using ScubaDiver.API;
-using ScubaDiver.API.Exceptions;
-using ScubaDiver.API.Interactions;
 
 namespace RemoteNET.RegressionTests
 {
@@ -42,14 +39,6 @@ namespace RemoteNET.RegressionTests
 
         protected static object? Plain(ValueInfo info) => RemoteInspector.FromValue(info);
         protected static ValueInfo V(object? value) => RemoteInspector.ToValue(value);
-
-        [Test]
-        public void RejectsRequestsWithoutTheToken()
-        {
-            using DiverCommunicator stranger = new("127.0.0.1", (ushort)Target.Process.Id);
-            Assert.That(stranger.CheckAliveness(), Is.True, "Anyone may ask if a diver exists");
-            Assert.That(() => stranger.Request<HelloResponse>("hello"), Throws.TypeOf<RemoteException>().With.Message.Contains("Unauthorized"));
-        }
 
         [Test]
         public void ListensOnThisComputerOnly()

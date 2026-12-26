@@ -91,8 +91,7 @@ namespace RemoteNET.Access
             // Sometimes it'll just assist our Unmanaged App (which will be the return value)
             RemoteAppsHub hub = new RemoteAppsHub();
             WaitForDiver(target, diverAddr, runtime == RuntimeType.Unmanaged ? diverPort + 2 : diverPort);
-            string token = DiverTokens.Load(target);
-            DiverCommunicator managedCom = new DiverCommunicator(diverAddr, diverPort, token: token);
+            DiverCommunicator managedCom = new DiverCommunicator(diverAddr, diverPort);
             ManagedRemoteApp managedApp = null;
             if (managedCom.RegisterClient())
             {
@@ -110,7 +109,7 @@ namespace RemoteNET.Access
                     }
                     break;
                 case RuntimeType.Unmanaged:
-                    DiverCommunicator unmanagedCom = new DiverCommunicator(diverAddr, diverPort + 2, token: token);
+                    DiverCommunicator unmanagedCom = new DiverCommunicator(diverAddr, diverPort + 2);
                     if (unmanagedCom.RegisterClient())
                     {
                         var unmanagedApp = new UnmanagedRemoteApp(target, unmanagedCom, hub);
@@ -257,10 +256,7 @@ namespace RemoteNET.Access
 
         private static void InjectDiver(Process target, ushort diverPort, string targetDotNetVer, InjectionToolKit kit)
         {
-            // Only programs that know this token can use the diver
-            string token = DiverTokens.Create();
-            DiverTokens.Save(target, token);
-            string scubaDiverArgs = $"{diverPort}~token={token}";
+            string scubaDiverArgs = diverPort.ToString();
             if (target.IsUwpApp())
             {
                 RunLifeboat(kit.LifeboatExePath, diverPort);
