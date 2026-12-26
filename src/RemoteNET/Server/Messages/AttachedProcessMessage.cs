@@ -1,11 +1,9 @@
 using System;
-using System.Collections.Generic;
-using System.Text.Json;
 
-namespace RemoteNET.Server
+namespace RemoteNET.Server.Messages
 {
     /// <summary>A process with a diver inside</summary>
-    public sealed record AttachedProcess
+    public sealed record AttachedProcessMessage
     {
         public int Id { get; init; }
         public string Name { get; init; }
