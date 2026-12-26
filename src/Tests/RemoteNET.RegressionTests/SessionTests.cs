@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -15,7 +16,7 @@ namespace RemoteNET.RegressionTests
         protected TargetProcess Target = null!;
         protected RemoteSession Session = null!;
 
-        protected virtual Task<RemoteSession> Open(System.Diagnostics.Process target) => RemoteSession.ConnectAsync(target);
+        protected virtual Task<RemoteSession> Open(Process target) => RemoteSession.ConnectAsync(target);
 
         [OneTimeSetUp]
         public async Task Connect()

@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -54,7 +55,7 @@ namespace RemoteNET.Access
                 // A native target has a .NET runtime too, once our diver is inside
                 isNative = framework == "native" || NativeMark.IsOn(process);
             }
-            catch (System.ComponentModel.Win32Exception ex)
+            catch (Win32Exception ex)
             {
                 throw new ConnectException(ConnectProblem.AccessDenied,
                     "Windows doesn't allow access to this process. It may be running as administrator", ex);
