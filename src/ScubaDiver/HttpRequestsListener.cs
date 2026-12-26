@@ -47,7 +47,7 @@ public class RnetReverseRequestsListener : IRequestsListener
         _bootstrapClient = new TcpClient();
         var ipe = new IPEndPoint(IPAddress.Parse("127.0.0.1"), _port);
         _bootstrapClient.Connect(ipe);
-        _bootstrapTask = Task.Run(BootstrapDispatcher);
+        _bootstrapTask = Task.Factory.StartNew(BootstrapDispatcher, TaskCreationOptions.LongRunning);
     }
 
     public void Stop()
@@ -147,7 +147,7 @@ public class RnetRequestsListener : IRequestsListener
     {
         _stayAlive.Set();
         _listener.Start();
-        _task = Task.Run(Dispatcher);
+        _task = Task.Factory.StartNew(Dispatcher, TaskCreationOptions.LongRunning);
     }
 
     public void Stop()
@@ -164,7 +164,8 @@ public class RnetRequestsListener : IRequestsListener
             try
             {
                 TcpClient client = _listener.AcceptTcpClient();
-                Task.Run(() => HandleTcpClient(client));
+                // Has its own thread, because it blocks as long as the client is connected
+                Task.Factory.StartNew(() => HandleTcpClient(client), TaskCreationOptions.LongRunning);
             }
             catch (SocketException)
             {
@@ -250,7 +251,7 @@ public class HttpRequestsListener : IRequestsListener
     public void Start()
     {
         _stayAlive.Set();
-        _task = Task.Run(Dispatcher);
+        _task = Task.Factory.StartNew(Dispatcher, TaskCreationOptions.LongRunning);
     }
 
     public void Stop()

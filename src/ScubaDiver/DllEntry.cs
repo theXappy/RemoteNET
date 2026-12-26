@@ -68,20 +68,20 @@ namespace ScubaDiver
                 tasks = new Task[2];
                 IRequestsListener msvcListener = RnetRequestsListenerFactory.Create((ushort)(port + 2), reverseProxy, address);
                 MsvcDiver _msvcInstance = new(msvcListener);
-                tasks[1] = Task.Run(() =>
+                tasks[1] = Task.Factory.StartNew(() =>
                 {
                     _msvcInstance.Start();
                     _msvcInstance.WaitForExit();
                     _msvcInstance.Dispose();
-                });
+                }, TaskCreationOptions.LongRunning);
 #endif
                 IRequestsListener listener = RnetRequestsListenerFactory.Create(port, reverseProxy, address);
                 DotNetDiver _instance = new(listener);
-                tasks[0] = Task.Run(() =>
+                tasks[0] = Task.Factory.StartNew(() =>
                 {
                     _instance.Start();
                     _instance.WaitForExit();
-                });
+                }, TaskCreationOptions.LongRunning);
 
 
                 Task.WaitAll(tasks);
