@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using RemoteNET.Access;
+using RemoteNET.Internal.Extensions;
 using ScubaDiver.API.Exceptions;
 using ScubaDiver.API.Interactions;
 
@@ -171,6 +172,12 @@ namespace RemoteNET.RegressionTests
         {
             Assert.That(Find("Shop::Customer").Select(o => o.Address), Is.EquivalentTo(Enumerable.Range(0, 3).Select(i => AddressOf("Shop::Customer", i))));
             Assert.That(Find("Shop::DigitalProduct"), Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public void StaysNativeWithADotNetRuntimeInside()
+        {
+            Assert.That(Target.Process.GetSupportedTargetFramework(), Is.EqualTo("native"));
         }
 
         [Test]
