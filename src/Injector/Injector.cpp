@@ -34,9 +34,10 @@ int main(int argc, char** argv)
 #endif
 
 	// Convert arguments to wchar_t[] and concat
-	wchar_t adapterDllArg[MAX_PATH];
+	// Has a path and more, so it can be longer than a path
+	wchar_t adapterDllArg[1024];
 	size_t convertedChars = 0;
-	mbstowcs_s(&convertedChars, adapterDllArg, MAX_PATH, argv[2], _TRUNCATE);
+	mbstowcs_s(&convertedChars, adapterDllArg, 1024, argv[2], _TRUNCATE);
 
 	// printf("UnmanagedAdapterDLL encoded argument: %ls\n", adapterDllArg);
 	DWORD Pid = atoi(argv[1]);

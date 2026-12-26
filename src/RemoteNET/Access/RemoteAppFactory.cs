@@ -328,7 +328,6 @@ namespace RemoteNET.Access
                 readerThread.Start();
                 // TODO: Get results of injector
             }
-            Debug.WriteLine($"[RemoteAppFactory] Finished waiting on Injector. Finished: {injectorProc.HasExited}, Code: {injectorProc.ExitCode}");
         }
 
         public static string GetCommandLineArgs(int processId)
