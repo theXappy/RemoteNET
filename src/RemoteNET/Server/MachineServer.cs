@@ -29,7 +29,7 @@ namespace RemoteNET.Server
         private readonly TcpListener _listener;
         private readonly string _key;
         private readonly CancellationTokenSource _stop = new();
-        private readonly ConcurrentDictionary<int, RemoteMemory> _memory = new();
+        private readonly ConcurrentDictionary<int, LocalProcessMemory> _memory = new();
         private readonly ConcurrentDictionary<int, object> _attaching = new();
         private readonly ConcurrentDictionary<TcpClient, byte> _clients = new();
 
@@ -222,10 +222,10 @@ namespace RemoteNET.Server
             }
         }
 
-        private RemoteMemory Memory(HttpRequestSummary request)
+        private LocalProcessMemory Memory(HttpRequestSummary request)
         {
             int id = Id(request);
-            if (_memory.TryGetValue(id, out RemoteMemory memory))
+            if (_memory.TryGetValue(id, out LocalProcessMemory memory))
             {
                 if (!memory.HasExited)
                     return memory;
@@ -233,7 +233,7 @@ namespace RemoteNET.Server
                 if (_memory.TryRemove(id, out memory))
                     memory.Dispose();
             }
-            return _memory.GetOrAdd(id, _ => new RemoteMemory(id));
+            return _memory.GetOrAdd(id, _ => new LocalProcessMemory(id));
         }
 
         /// <summary>Only files that belong to a process: those it has loaded, and what is next to them</summary>
@@ -257,7 +257,7 @@ namespace RemoteNET.Server
             _listener.Stop();
             foreach (TcpClient client in _clients.Keys)
                 client.Dispose();
-            foreach (RemoteMemory memory in _memory.Values)
+            foreach (LocalProcessMemory memory in _memory.Values)
                 memory.Dispose();
         }
     }
