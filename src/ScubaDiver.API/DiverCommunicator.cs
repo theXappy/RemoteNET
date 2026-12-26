@@ -93,7 +93,7 @@ namespace ScubaDiver.API
             }
         }
 
-        private string SendRequest(string path, Dictionary<string, string> queryParams = null, string jsonBody = null)
+        private string SendRequest(string path, Dictionary<string, string> queryParams = null, string? jsonBody = null)
         {
             Init();
 
