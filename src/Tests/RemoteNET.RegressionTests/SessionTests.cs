@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using RemoteNET.Access;
+using RemoteNET.Internal.Extensions;
 using ScubaDiver.API.Exceptions;
 using ScubaDiver.API.Interactions;
 
@@ -376,6 +377,12 @@ namespace RemoteNET.RegressionTests
             Assert.That(Plain(Native.Call(keyboard, "PriceFor", new[] { V(3) })), Is.EqualTo(1.25));
             Native.Unhook(stock, price);
             Assert.That(Int(Native.Call(keyboard, "GetStock")), Is.EqualTo(12));
+        }
+
+        [Test]
+        public void StaysNativeWithADotNetRuntimeInside()
+        {
+            Assert.That(Target.Process.GetSupportedTargetFramework(), Is.EqualTo("native"));
         }
 
         [Test]
