@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using RemoteNET.Access;
 using RemoteNET.Server;
+using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 using ScubaDiver.API.Protocol.SimpleHttp;
 
@@ -30,15 +31,15 @@ namespace RemoteNET.Processes
 
         public string Host { get; }
         public int Port { get; }
-        public ServerHello Hello { get; }
+        public ServerHelloMessage Hello { get; }
         public string MachineName => Hello.Machine;
 
         /// <exception cref="ConnectException">There is no server at this address, or it doesn't accept the key</exception>
         public RemoteMachine(string host, int port, string key)
         {
             (Host, Port, _key) = (host, port, key);
-            Hello = Ask<ServerHello>("/hello");
-            if (Hello?.Machine == null || Hello.Protocol != ServerHello.CurrentProtocol)
+            Hello = Ask<ServerHelloMessage>("/hello");
+            if (Hello?.Machine == null || Hello.Protocol != ServerHelloMessage.CurrentProtocol)
                 throw new ConnectException(ConnectProblem.ServerUnreachable, $"The server at {host}:{port} is from another version of RemoteNET");
         }
 
@@ -118,10 +119,10 @@ namespace RemoteNET.Processes
             if (response.StatusCode == HttpStatusCode.OK)
                 return response.Body;
 
-            ServerError error = null;
+            ServerErrorMessage error = null;
             try
             {
-                error = JsonSerializer.Deserialize<ServerError>(response.Body, ServerJson.Options);
+                error = JsonSerializer.Deserialize<ServerErrorMessage>(response.Body, ServerJson.Options);
             }
             catch (JsonException)
             {
