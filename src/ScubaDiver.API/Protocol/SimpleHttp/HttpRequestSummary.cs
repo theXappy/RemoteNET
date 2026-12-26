@@ -27,7 +27,7 @@ namespace ScubaDiver.API.Protocol.SimpleHttp
             Body = Array.Empty<byte>();
         }
 
-        public static HttpRequestSummary FromJson(string url, NameValueCollection queryString, string json)
+        public static HttpRequestSummary FromJson(string url, NameValueCollection queryString, string? json)
         {
             HttpRequestSummary result = new HttpRequestSummary()
             {
@@ -43,7 +43,7 @@ namespace ScubaDiver.API.Protocol.SimpleHttp
             }
             return result;
         }
-        public static HttpRequestSummary FromJson(string url, Dictionary<string,string> queryStringDict, string json)
+        public static HttpRequestSummary FromJson(string url, Dictionary<string,string> queryStringDict, string? json)
         {
             NameValueCollection queryString = new NameValueCollection();
             if (queryStringDict != null)
