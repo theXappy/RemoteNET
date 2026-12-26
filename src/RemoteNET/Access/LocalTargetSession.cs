@@ -2,7 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
-using RemoteNET.Server;
+using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 
 namespace RemoteNET.Access
@@ -12,7 +12,7 @@ namespace RemoteNET.Access
     {
         private readonly Process _process;
 
-        private LocalTargetSession(Process process, AttachedProcess target) : base(target, new LocalProcessMemory(target.Id))
+        private LocalTargetSession(Process process, AttachedProcessMessage target) : base(target, new LocalProcessMemory(target.Id))
         {
             _process = process;
         }
@@ -21,7 +21,7 @@ namespace RemoteNET.Access
         public static Task<LocalTargetSession> ConnectAsync(Process process, IProgress<string> progress = null,
             CancellationToken cancellation = default) => Task.Run(() =>
         {
-            AttachedProcess target = DiverSetup.Ensure(process, progress, cancellation);
+            AttachedProcessMessage target = DiverSetup.Ensure(process, progress, cancellation);
             return Start(new LocalTargetSession(process, target), progress, cancellation);
         }, cancellation);
 
