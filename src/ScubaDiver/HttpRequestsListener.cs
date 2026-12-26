@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.IO;
@@ -15,14 +16,14 @@ namespace ScubaDiver;
 
 public static class RnetRequestsListenerFactory
 {
-    public static IRequestsListener Create(ushort port, bool reverse, IPAddress address = null)
+    public static IRequestsListener Create(ushort port, bool reverse)
     {
         if (reverse)
         {
             return new RnetReverseRequestsListener(port);
         }
 
-        return new RnetRequestsListener(port, address);
+        return new RnetRequestsListener(port);
     }
 }
 
@@ -49,6 +50,9 @@ public class RnetReverseRequestsListener : IRequestsListener
         _bootstrapClient.Connect(ipe);
         _bootstrapTask = Task.Factory.StartNew(BootstrapDispatcher, TaskCreationOptions.LongRunning);
     }
+
+    // Lifeboat owns the port, and answers this request itself
+    public void Listen(IPAddress address) => throw new NotSupportedException("Lifeboat should have done this");
 
     public void Stop()
     {
@@ -130,15 +134,18 @@ public class RnetReverseRequestsListener : IRequestsListener
 public class RnetRequestsListener : IRequestsListener
 {
     private readonly ManualResetEvent _stayAlive = new(true);
+    private readonly int _port;
     private TcpListener _listener;
+    private readonly ConcurrentDictionary<IPAddress, TcpListener> _others = new();
     private Task _task = null;
 
     public event EventHandler<ScubaDiverMessage> RequestReceived;
 
-    public RnetRequestsListener(int listenPort, IPAddress address = null)
+    public RnetRequestsListener(int listenPort)
     {
-        // Local only, unless asked otherwise: whoever reaches this port can run code in the target
-        _listener = new TcpListener(address ?? IPAddress.Loopback, listenPort);
+        _port = listenPort;
+        // Local only: whoever reaches this port can run code in the target
+        _listener = new TcpListener(IPAddress.Loopback, listenPort);
         Console.WriteLine($"[RnetRequestsListener] Created listener at http://127.0.01:{listenPort}/help");
     }
 
@@ -147,15 +154,30 @@ public class RnetRequestsListener : IRequestsListener
     {
         _stayAlive.Set();
         _listener.Start();
-        _task = Task.Factory.StartNew(Dispatcher, TaskCreationOptions.LongRunning);
+        _task = Task.Factory.StartNew(() => Dispatcher(_listener), TaskCreationOptions.LongRunning);
+    }
+
+    public void Listen(IPAddress address)
+    {
+        lock (_others)
+        {
+            if (_others.ContainsKey(address))
+                return;
+            TcpListener other = new TcpListener(address, _port);
+            other.Start();
+            _others[address] = other;
+            Task.Factory.StartNew(() => Dispatcher(other), TaskCreationOptions.LongRunning);
+        }
     }
 
     public void Stop()
     {
         _listener.Stop();
+        foreach (TcpListener other in _others.Values)
+            other.Stop();
         _stayAlive.Reset();
     }
-    private void Dispatcher()
+    private void Dispatcher(TcpListener listener)
     {
         // Using a timeout we can make sure not to block if the
         // 'stayAlive' state changes to "reset" (which means we should die)
@@ -163,7 +185,7 @@ public class RnetRequestsListener : IRequestsListener
         {
             try
             {
-                TcpClient client = _listener.AcceptTcpClient();
+                TcpClient client = listener.AcceptTcpClient();
                 // Has its own thread, because it blocks as long as the client is connected
                 Task.Factory.StartNew(() => HandleTcpClient(client), TaskCreationOptions.LongRunning);
             }
@@ -253,6 +275,8 @@ public class HttpRequestsListener : IRequestsListener
         _stayAlive.Set();
         _task = Task.Factory.StartNew(Dispatcher, TaskCreationOptions.LongRunning);
     }
+
+    public void Listen(IPAddress address) => throw new NotSupportedException();
 
     public void Stop()
     {

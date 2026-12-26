@@ -102,6 +102,8 @@ namespace RemoteNET.Access
             {
                 managedApp = new ManagedRemoteApp(target, managedCom, hub);
                 hub[RuntimeType.Managed] = managedApp;
+                if (config.ListenAddress != null)
+                    managedCom.Listen(config.ListenAddress);
             }
 
             switch (runtime)
@@ -117,6 +119,8 @@ namespace RemoteNET.Access
                     DiverCommunicator unmanagedCom = new DiverCommunicator(diverAddr, diverPort + 2);
                     if (unmanagedCom.RegisterClient())
                     {
+                        if (config.ListenAddress != null)
+                            unmanagedCom.Listen(config.ListenAddress);
                         var unmanagedApp = new UnmanagedRemoteApp(target, unmanagedCom, hub);
                         NewAppCreated?.Invoke(unmanagedApp);
                         return unmanagedApp;
@@ -171,7 +175,8 @@ namespace RemoteNET.Access
         }
 
         /// <summary>
-        /// Connects to a diver that runs already, by its address. Hooks and events only work when it's on this computer.
+        /// Connects to a diver that runs already, by its address. On another computer, it has to listen for us:
+        /// see <see cref="ConnectionConfig.ListenAddress"/>.
         /// </summary>
         /// <param name="port">The diver's port, which is the id of its process. Its native side is 2 above</param>
         public static RemoteApp ConnectToDiver(string host, int port, RuntimeType runtime)
@@ -240,7 +245,7 @@ namespace RemoteNET.Access
             switch (config.Strategy)
             {
                 case ConnectionStrategy.DllInjection:
-                    InjectDiver(target, diverPort, targetDotNetVer, kit, config.ListenAddress);
+                    InjectDiver(target, diverPort, targetDotNetVer, kit);
                     break;
                 case ConnectionStrategy.DllHijack:
                     target = HijackDllAndRelaunch(target, kit, config.TargetDllToProxy);
@@ -315,15 +320,11 @@ namespace RemoteNET.Access
             return newProc;
         }
 
-        private static void InjectDiver(Process target, ushort diverPort, string targetDotNetVer, InjectionToolKit kit, IPAddress listenAddress)
+        private static void InjectDiver(Process target, ushort diverPort, string targetDotNetVer, InjectionToolKit kit)
         {
             string scubaDiverArgs = diverPort.ToString();
-            if (listenAddress != null)
-                scubaDiverArgs += $"~listen={listenAddress}";
             if (target.IsUwpApp())
             {
-                if (listenAddress != null)
-                    throw new NotSupportedException("Store apps can't listen for other computers. Connect to them through rnet-server");
                 RunLifeboat(kit.LifeboatExePath, diverPort);
 
                 // Changing the ScubaDiver's argument so it knows to connect in "reverse"

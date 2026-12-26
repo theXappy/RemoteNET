@@ -14,8 +14,8 @@ namespace RemoteNET.Access
         public ConnectionStrategy Strategy { get; set; } = ConnectionStrategy.Unknown;
         public string TargetDllToProxy { get; set; } = null;
         /// <summary>
-        /// Where a new diver listens. Normally only this computer can reach it. With another address, like
-        /// <see cref="IPAddress.Any"/>, other computers can too, and run code in the target.
+        /// Another address where the diver has to listen. Normally only this computer can reach it. With one of the
+        /// network addresses of this computer, other computers can too, and run code in the target.
         /// </summary>
         public IPAddress ListenAddress { get; set; } = null;
 

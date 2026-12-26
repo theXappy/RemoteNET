@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -59,14 +58,12 @@ namespace ScubaDiver
                 string[] args = config.Split('~');
                 ushort port = ushort.Parse(args[0]);
                 bool reverseProxy = args.Any(arg => arg == "reverse");
-                string listen = args.FirstOrDefault(arg => arg.StartsWith("listen="))?.Substring("listen=".Length);
-                IPAddress address = listen == null ? null : IPAddress.Parse(listen);
 
                 // Run Divers
                 Task[] tasks = new Task[1];
 #if NET_6
                 tasks = new Task[2];
-                IRequestsListener msvcListener = RnetRequestsListenerFactory.Create((ushort)(port + 2), reverseProxy, address);
+                IRequestsListener msvcListener = RnetRequestsListenerFactory.Create((ushort)(port + 2), reverseProxy);
                 MsvcDiver _msvcInstance = new(msvcListener);
                 tasks[1] = Task.Factory.StartNew(() =>
                 {
@@ -75,7 +72,7 @@ namespace ScubaDiver
                     _msvcInstance.Dispose();
                 }, TaskCreationOptions.LongRunning);
 #endif
-                IRequestsListener listener = RnetRequestsListenerFactory.Create(port, reverseProxy, address);
+                IRequestsListener listener = RnetRequestsListenerFactory.Create(port, reverseProxy);
                 DotNetDiver _instance = new(listener);
                 tasks[0] = Task.Factory.StartNew(() =>
                 {

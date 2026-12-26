@@ -18,10 +18,13 @@ namespace RemoteNET.RegressionTests
         public int Port => _server.Address.Port;
         public RemoteMachine Machine { get; }
 
+        public const string Host = "127.0.0.7";
+
         public ServerHere()
         {
-            _server = new MachineServer(IPAddress.Loopback, 0, Key);
-            Machine = new RemoteMachine("127.0.0.1", Port, Key);
+            // Divers don't listen at this address unless they are told to, so it stands in for another computer
+            _server = new MachineServer(IPAddress.Parse(Host), 0, Key);
+            Machine = new RemoteMachine(Host, Port, Key);
         }
 
         public void Dispose()
@@ -102,17 +105,19 @@ namespace RemoteNET.RegressionTests
         [Test]
         public void WrongKeysAndWrongAddressesAreExplained()
         {
-            Assert.That(() => new RemoteMachine("127.0.0.1", _server.Port, ServerKey.Create()),
+            Assert.That(() => new RemoteMachine(ServerHere.Host, _server.Port, ServerKey.Create()),
                 Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.WrongKey));
             Assert.That(() => new RemoteMachine("127.0.0.1", 1, _server.Key),
                 Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.ServerUnreachable));
-            using RemoteMachine typed = new("127.0.0.1", _server.Port, _server.Key.ToLowerInvariant().Replace("-", " "));
+            using RemoteMachine typed = new(ServerHere.Host, _server.Port, _server.Key.ToLowerInvariant().Replace("-", " "));
         }
 
         [Test]
-        public void HooksCallBackThroughTheServer()
+        public void CallsAndHooksDontNeedTheServer()
         {
-            using RemoteApp app = RemoteAppFactory.Connect(_server.Machine, _target.Process.Id.ToString(), RuntimeType.Managed);
+            using ServerHere server = new();
+            using RemoteApp app = RemoteAppFactory.Connect(server.Machine, _target.Process.Id.ToString(), RuntimeType.Managed);
+            server.Dispose();
             CheckHook(app);
         }
 
@@ -185,23 +190,17 @@ namespace RemoteNET.RegressionTests
         public void DiversOnlyListenElsewhereWhenAsked()
         {
             using TargetProcess target = TargetProcess.Launch("MsvcShop");
+            using (RemoteAppFactory.Connect(target.Process, RuntimeType.Unmanaged)) { }
             // Another address of this computer, which doesn't make Windows Firewall ask
-            IPAddress address = IPAddress.Parse("127.0.0.7");
-            RemoteAppFactory.RunStrategy(target.Process, (ushort)target.Process.Id, new ConnectionConfig { Strategy = ConnectionStrategy.DllInjection, ListenAddress = address });
-            RemoteApp? app = null;
-            for (int i = 0; app == null; i++)
-            {
-                try
-                {
-                    app = RemoteAppFactory.ConnectToDiver("127.0.0.7", (ushort)target.Process.Id, RuntimeType.Unmanaged);
-                }
-                catch (ConnectException) when (i < 40)
-                {
-                    Thread.Sleep(250);
-                }
-            }
-            using (app)
-                Assert.That(app.QueryTypes("*!Shop::Inventory"), Is.Not.Empty);
+            const string address = "127.0.0.7";
+            int port = (ushort)target.Process.Id;
+            Assert.That(() => RemoteAppFactory.ConnectToDiver(address, port, RuntimeType.Unmanaged), Throws.Exception);
+
+            // This also works for a diver that is there already
+            ConnectionConfig config = new() { Strategy = ConnectionStrategy.DllInjection, ListenAddress = IPAddress.Parse(address) };
+            using (RemoteAppFactory.Connect(target.Process, RuntimeType.Unmanaged, config)) { }
+            using RemoteApp app = RemoteAppFactory.ConnectToDiver(address, port, RuntimeType.Unmanaged);
+            Assert.That(app.QueryTypes("*!Shop::Inventory"), Is.Not.Empty);
         }
 
         [Test]
