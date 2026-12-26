@@ -41,7 +41,8 @@ namespace ScubaDiver.API
             // Generate a random port with a temporary TcpListener
             int GetRandomUnusedPort()
             {
-                var listener = new TcpListener(IPAddress.Any, 0);
+                // Any other address makes Windows Firewall ask the user
+                var listener = new TcpListener(IPAddress.Loopback, 0);
                 listener.Start();
                 var port = ((IPEndPoint)listener.LocalEndpoint).Port;
                 listener.Stop();

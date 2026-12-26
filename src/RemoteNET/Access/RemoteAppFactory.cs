@@ -90,6 +90,7 @@ namespace RemoteNET.Access
             // Sometimes this will be the return value.
             // Sometimes it'll just assist our Unmanaged App (which will be the return value)
             RemoteAppsHub hub = new RemoteAppsHub();
+            WaitForDiver(target, diverAddr, runtime == RuntimeType.Unmanaged ? diverPort + 2 : diverPort);
             DiverCommunicator managedCom = new DiverCommunicator(diverAddr, diverPort);
             ManagedRemoteApp managedApp = null;
             if (managedCom.RegisterClient())
@@ -149,6 +150,20 @@ namespace RemoteNET.Access
                                $"{strategyInfo}\n" +
                                $"{diverStates}\n" +
                                $"{clientRegInfo}");
+        }
+
+        /// <summary>The injector returns before the diver is ready for connections. Give it time to start.</summary>
+        internal static bool WaitForDiver(Process target, string diverAddr, int port, CancellationToken cancellation = default)
+        {
+            Stopwatch elapsed = Stopwatch.StartNew();
+            while (elapsed.Elapsed < TimeSpan.FromSeconds(20) && !target.HasExited)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (DiverDiscovery.QueryStatus(target, diverAddr, port) == DiverState.Alive)
+                    return true;
+                Thread.Sleep(100);
+            }
+            return false;
         }
 
         private static Process RunStrategy(Process target, ushort diverPort, ConnectionConfig config)
