@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Threading;
 using RemoteNET.Internal;
 using RemoteNET.Internal.Extensions;
-using RemoteNET.Server;
+using RemoteNET.Server.Messages;
 
 namespace RemoteNET.Access
 {
@@ -12,7 +12,7 @@ namespace RemoteNET.Access
     internal static class DiverSetup
     {
         /// <exception cref="ConnectException" />
-        public static AttachedProcess Ensure(Process process, IProgress<string> progress, CancellationToken cancellation)
+        public static AttachedProcessMessage Ensure(Process process, IProgress<string> progress, CancellationToken cancellation)
         {
             progress?.Report("Looking at the process");
             string framework;
@@ -47,7 +47,7 @@ namespace RemoteNET.Access
                     throw new ConnectException(ConnectProblem.InjectionFailed, "Injecting into the process failed: " + ex.Message, ex);
                 }
             }
-            return new AttachedProcess
+            return new AttachedProcessMessage
             {
                 Id = process.Id, Name = process.ProcessName, Started = process.StartTime.ToUniversalTime(),
                 Runtime = framework, IsNative = framework == "native"
