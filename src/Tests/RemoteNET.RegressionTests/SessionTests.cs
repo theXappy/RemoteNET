@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using RemoteNET.Access;
+using RemoteNET.Internal.Extensions;
 
 namespace RemoteNET.RegressionTests
 {
@@ -78,6 +79,12 @@ namespace RemoteNET.RegressionTests
     {
         protected override string TargetName => "MsvcShop";
         private RemoteInspector Native => Session.Native;
+
+        [Test]
+        public void StaysNativeWithADotNetRuntimeInside()
+        {
+            Assert.That(Target.Process.GetSupportedTargetFramework(), Is.EqualTo("native"));
+        }
 
         [Test]
         public void ListsBaseClasses()
