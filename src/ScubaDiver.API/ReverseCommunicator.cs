@@ -1,9 +1,11 @@
-﻿using System.Collections.Generic;
+﻿using System.Collections.Specialized;
 using System.Linq;
 using System.Net;
-using System.Net.Http;
+using System.Net.Sockets;
+using System.Threading;
 using ScubaDiver.API.Interactions;
 using ScubaDiver.API.Interactions.Callbacks;
+using ScubaDiver.API.Protocol.SimpleHttp;
 using ScubaDiver.API.Utils;
 
 namespace ScubaDiver.API
@@ -26,35 +28,14 @@ namespace ScubaDiver.API
         public ReverseCommunicator(IPAddress ipa, int port) : this(ipa.ToString(), port) {}
         public ReverseCommunicator(IPEndPoint ipe) : this(ipe.Address, ipe.Port) {}
 
-        private string SendRequest(string path, Dictionary<string, string> queryParams = null, string jsonBody = null)
+        private string SendRequest(string path, string jsonBody = null)
         {
-            queryParams ??= new();
-
-            HttpClient c = new();
-            string query = "";
-            bool firstParam = true;
-            foreach (KeyValuePair<string, string> kvp in queryParams)
-            {
-                query += firstParam ? "?" : "&";
-                query += $"{kvp.Key}={kvp.Value}";
-                firstParam = false;
-            }
-
-            string url = $"http://{_hostname}:{_port}/{path}" + query;
-            HttpRequestMessage msg;
-            if (jsonBody == null)
-            {
-                msg = new HttpRequestMessage(HttpMethod.Get, url);
-            }
-            else
-            {
-                msg = new HttpRequestMessage(HttpMethod.Post, url);
-                msg.Content = new StringContent(jsonBody);
-            }
-
-            HttpResponseMessage res = c.SendAsync(msg).Result;
-            string body = res.Content.ReadAsStringAsync().Result;
-            return body;
+            using TcpClient client = new();
+            client.Connect(_hostname, _port);
+            client.ReceiveTimeout = 100_000;
+            NetworkStream stream = client.GetStream();
+            SimpleHttpProtocolParser.WriteRequest(stream, HttpRequestSummary.FromJson(path, new NameValueCollection(), jsonBody));
+            return SimpleHttpProtocolParser.ReadResponse(stream, CancellationToken.None).BodyString;
         }
 
         public bool CheckIfAlive()
@@ -86,7 +67,7 @@ namespace ScubaDiver.API
             };
             var requestJsonBody = JsonConvert.SerializeObject(invocReq);
 
-            var resJson = SendRequest("invoke_callback", null, requestJsonBody);
+            var resJson = SendRequest("invoke_callback", requestJsonBody);
 
             if (resJson.Contains("\"error\":"))
             {
@@ -111,7 +92,7 @@ namespace ScubaDiver.API
             };
             var requestJsonBody = JsonConvert.SerializeObject(invocReq);
 
-            var resJson = SendRequest("invoke_hook_callback", null, requestJsonBody);
+            var resJson = SendRequest("invoke_hook_callback", requestJsonBody);
 
             if (resJson.Contains("\"error\":"))
             {
