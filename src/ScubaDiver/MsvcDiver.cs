@@ -14,6 +14,7 @@ using System.Linq;
 using System.Net;
 using System.Reflection.Metadata;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace ScubaDiver
@@ -946,7 +947,7 @@ namespace ScubaDiver
         /// union) in the place of the return type is how MSVC mangles them. Pointers and references look different.
         /// </summary>
         private static bool ReturnsClassByValue(string mangledName) =>
-            mangledName != null && System.Text.RegularExpressions.Regex.IsMatch(mangledName, @"@@[A-Z]{2,4}\?[A-D][VUT]");
+            mangledName != null && Regex.IsMatch(mangledName, @"@@[A-Z]{2,4}\?[A-D][VUT]");
 
         protected override string MakeUnpinResponse(ScubaDiverMessage arg)
         {
