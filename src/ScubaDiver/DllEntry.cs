@@ -58,20 +58,13 @@ namespace ScubaDiver
                 string[] args = config.Split('~');
                 ushort port = ushort.Parse(args[0]);
                 bool reverseProxy = args.Any(arg => arg == "reverse");
-                string token = args.FirstOrDefault(arg => arg.StartsWith("token="))?.Substring("token=".Length);
-                if (string.IsNullOrEmpty(token))
-                {
-                    // Not started by RemoteNET's injection (e.g. DLL hijacking): choose the token here
-                    token = API.DiverTokens.Create();
-                    API.DiverTokens.Save(Process.GetCurrentProcess(), token);
-                }
 
                 // Run Divers
                 Task[] tasks = new Task[1];
 #if NET_6
                 tasks = new Task[2];
                 IRequestsListener msvcListener = RnetRequestsListenerFactory.Create((ushort)(port + 2), reverseProxy);
-                MsvcDiver _msvcInstance = new(msvcListener) { Token = token };
+                MsvcDiver _msvcInstance = new(msvcListener);
                 tasks[1] = Task.Run(() =>
                 {
                     _msvcInstance.Start();
@@ -80,7 +73,7 @@ namespace ScubaDiver
                 });
 #endif
                 IRequestsListener listener = RnetRequestsListenerFactory.Create(port, reverseProxy);
-                DotNetDiver _instance = new(listener) { Token = token };
+                DotNetDiver _instance = new(listener);
                 tasks[0] = Task.Run(() =>
                 {
                     _instance.Start();

@@ -38,7 +38,6 @@ namespace ScubaDiver.API
         private object _httpClientLock = new object();
         private ConcurrentHttpClient? _httpClient;
         private int _timeout;
-        private readonly string _token;
 
         private static readonly AsyncLocal<CancellationToken> _cancellation = new();
 
@@ -60,9 +59,8 @@ namespace ScubaDiver.API
             public void Dispose() => _cancellation.Value = _previous;
         }
 
-        public DiverCommunicator(string hostname, int diverPort, int timeout = -1, string token = null)
+        public DiverCommunicator(string hostname, int diverPort, int timeout = -1)
         {
-            _token = token;
             _hostname = hostname;
             DiverPort = diverPort;
             _listener = new CallbacksListener(this);
@@ -95,13 +93,11 @@ namespace ScubaDiver.API
             }
         }
 
-        private string SendRequest(string path, Dictionary<string, string> queryParams = null, string jsonBody = null)
+        private string SendRequest(string path, Dictionary<string, string> queryParams = null, string? jsonBody = null)
         {
             Init();
 
             queryParams ??= new();
-            if (_token != null)
-                queryParams[DiverTokens.QueryParameter] = _token;
 
             HttpRequestSummary reqSummary = HttpRequestSummary.FromJson(path, queryParams, jsonBody);
             HttpResponseSummary response = _httpClient.Send(reqSummary, _cancellation.Value);
