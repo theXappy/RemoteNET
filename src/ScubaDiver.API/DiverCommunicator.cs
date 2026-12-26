@@ -38,6 +38,7 @@ namespace ScubaDiver.API
         private object _httpClientLock = new object();
         private ConcurrentHttpClient? _httpClient;
         private int _timeout;
+        private IPAddress _localAddress;
 
         private static readonly AsyncLocal<CancellationToken> _cancellation = new();
 
@@ -88,6 +89,8 @@ namespace ScubaDiver.API
                         tcpClient.Connect(_hostname, DiverPort);
                     }
 
+                    IPAddress local = ((IPEndPoint)tcpClient.Client.LocalEndPoint).Address;
+                    _localAddress = local.IsIPv4MappedToIPv6 ? local.MapToIPv4() : local;
                     _httpClient = new ConcurrentHttpClient(tcpClient, _timeout);
                 }
             }
@@ -138,6 +141,13 @@ namespace ScubaDiver.API
         {
             string response = SendRequest(path, null, body == null ? null : JsonConvert.SerializeObject(body));
             return JsonConvert.DeserializeObject<TResponse>(response);
+        }
+
+        /// <summary>Starts to listen for calls from the diver, at the address that our connection to it comes from</summary>
+        private void OpenCallbacks()
+        {
+            Init();
+            _listener.Open(_localAddress);
         }
 
         public bool KillDiver()
@@ -485,11 +495,7 @@ namespace ScubaDiver.API
         {
             Dictionary<string, string> queryParams;
             string body;
-            if (!_listener.IsOpen)
-            {
-                _listener.Open();
-
-            }
+            OpenCallbacks();
 
             queryParams = new()
             {
@@ -523,10 +529,7 @@ namespace ScubaDiver.API
 
         public bool HookMethod(MethodBase methodBase, HarmonyPatchPosition pos, LocalHookCallback callback, List<string> parametersTypeFullNames = null, ulong instanceAddress = 0)
         {
-            if (!_listener.IsOpen)
-            {
-                _listener.Open();
-            }
+            OpenCallbacks();
 
             FunctionHookRequest req = new()
             {
