@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -85,30 +84,9 @@ namespace RemoteNET.Processes
 
         internal byte[] Download(int id, string path) => Send("/download", new() { ["pid"] = id.ToString(), ["path"] = path }, null, default);
 
-        internal int ReadMemory(int id, ulong address, Span<byte> buffer)
-        {
-            int done = 0;
-            while (done < buffer.Length)
-            {
-                int size = Math.Min(buffer.Length - done, 16 << 20);
-                byte[] part = Convert.FromBase64String(Ask<string>("/memory/read", At(id, address + (ulong)done, size)));
-                part.CopyTo(buffer.Slice(done));
-                done += part.Length;
-                if (part.Length < size)
-                    break;
-            }
-            return done;
-        }
-
-        internal void WriteMemory(int id, ulong address, ReadOnlySpan<byte> bytes) => Ask<bool>("/memory/write", At(id, address), Convert.ToBase64String(bytes));
-        internal ulong Allocate(int id, int size) => Ask<ulong>("/memory/allocate", At(id, 0, size));
-        internal void Free(int id, ulong address) => Ask<bool>("/memory/free", At(id, address));
-
         private static Dictionary<string, string> Of(int id, bool native = false) => new() { ["pid"] = id.ToString(), ["native"] = native ? "1" : "0" };
-        private static Dictionary<string, string> At(int id, ulong address, int size = 0) => new()
-            { ["pid"] = id.ToString(), ["address"] = address.ToString(CultureInfo.InvariantCulture), ["size"] = size.ToString(CultureInfo.InvariantCulture) };
 
-        private T Ask<T>(string path, Dictionary<string, string> query = null, string body = null, CancellationToken cancellation = default) =>
+        internal T Ask<T>(string path, Dictionary<string, string> query = null, string body = null, CancellationToken cancellation = default) =>
             JsonSerializer.Deserialize<T>(Send(path, query, body, cancellation), ServerJson.Options);
 
         private byte[] Send(string path, Dictionary<string, string> query, string body, CancellationToken cancellation)
