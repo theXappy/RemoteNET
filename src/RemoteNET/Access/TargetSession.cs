@@ -1,6 +1,6 @@
 using System;
 using System.Threading;
-using RemoteNET.Server;
+using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 using ScubaDiver.API.Exceptions;
 
@@ -42,7 +42,7 @@ namespace RemoteNET.Access
     public abstract class TargetSession : IDisposable
     {
         private Timer _keepAlive;
-        private readonly AttachedProcess _target;
+        private readonly AttachedProcessMessage _target;
         private int _disposed;
 
         public int ProcessId => _target.Id;
@@ -62,7 +62,7 @@ namespace RemoteNET.Access
         /// <summary>Raised once, when the target ends or its diver stops answering</summary>
         public event Action<string> Lost;
 
-        private protected TargetSession(AttachedProcess target, IProcessMemory memory) => (_target, Memory) = (target, memory);
+        private protected TargetSession(AttachedProcessMessage target, IProcessMemory memory) => (_target, Memory) = (target, memory);
 
         private protected abstract bool HasEnded();
 
