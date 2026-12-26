@@ -166,6 +166,10 @@ namespace RemoteNET.Internal.Extensions
             bool uwphostDllSeen = false;
             foreach (var module in modules)
             {
+                // We put this in native programs to start a .NET runtime there. They are still native programs
+                if (module.szModule.Equals("InjectableDummy.dll", StringComparison.OrdinalIgnoreCase))
+                    return "native";
+
                 if (module.szModule.StartsWith("hostpolicy.dll", StringComparison.OrdinalIgnoreCase))
                 {
                     hostPolicyVersionInfo = FileVersionInfo.GetVersionInfo(module.szExePath);
