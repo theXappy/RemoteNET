@@ -54,6 +54,40 @@ namespace RemoteNET.Access
         public List<ValueInfo> Pin(params ValueInfo[] objects) =>
             Send<List<ValueInfo>>("pin_objects", new ObjectsRequest { Objects = objects.ToList() });
 
+        public ReadMembersResponse ReadMembers(IEnumerable<ValueInfo> targets, IEnumerable<string> members = null, bool runGetters = false) =>
+            Send<ReadMembersResponse>("read_members", new ReadMembersRequest
+            {
+                Targets = targets.ToList(), Members = members?.ToList(), RunGetters = runGetters
+            });
+
+        public MemberValue WriteMember(ValueInfo target, string member, ValueInfo value) =>
+            Send<MemberValue>("write_member", new WriteMemberRequest { Target = target, Member = member, Value = value });
+
+        public ReadItemsResponse ReadItems(ValueInfo target, int offset = 0, int count = 100, bool hold = false) =>
+            Send<ReadItemsResponse>("read_items", new ReadItemsRequest { Target = target, Offset = offset, Count = count, Hold = hold });
+
+        public static ValueInfo ToValue(object value) => value switch
+        {
+            null => new ValueInfo { Kind = ValueInfo.Null },
+            ValueInfo info => info,
+            _ => new ValueInfo { Kind = ValueInfo.Primitive, Type = value.GetType().FullName, Encoded = PrimitivesEncoder.Encode(value) }
+        };
+
+        public static ValueInfo ToType(string fullName, string assembly = null) =>
+            new() { Kind = ValueInfo.TypeRef, Type = fullName, Assembly = assembly };
+
+        /// <returns>The value itself for simple values, null for null, or the <see cref="ValueInfo"/> of an object</returns>
+        public static object FromValue(ValueInfo info)
+        {
+            if (info == null || info.Kind is ValueInfo.Null or ValueInfo.Void)
+                return null;
+            if (info.Kind != ValueInfo.Primitive)
+                return info;
+            Type type = typeof(object).Assembly.GetType(info.Type);
+            // An enum of the target: its name
+            return type == null ? info.Encoded : PrimitivesEncoder.Decode(info.Encoded, type);
+        }
+
         public void Dispose()
         {
             try
