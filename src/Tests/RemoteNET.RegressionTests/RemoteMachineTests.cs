@@ -171,6 +171,19 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
+        public async Task ReservesMemoryThroughTheServer()
+        {
+            using RemoteSession session = await RemoteSession.ConnectAsync(_server.Machine, _target.Process.Id);
+            byte[] written = { 1, 2, 3, 4 };
+            ulong address = session.Memory.Allocate(written.Length);
+            session.Memory.Write(address, written);
+            // The same memory, without the server
+            using LocalProcessMemory local = new(_target.Process.Id);
+            Assert.That(local.Read(address, written.Length), Is.EqualTo(written));
+            session.Memory.Free(address);
+        }
+
+        [Test]
         public async Task SessionsOutliveTheServer()
         {
             string key = ServerKey.Create();
