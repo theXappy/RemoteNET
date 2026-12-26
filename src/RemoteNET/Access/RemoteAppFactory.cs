@@ -3,12 +3,16 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management;
+using System.Net.Sockets;
 using System.Threading;
 using InjectableDotNetHost.Injector;
 using RemoteNET.Internal;
 using RemoteNET.Internal.Extensions;
+using RemoteNET.Processes;
+using RemoteNET.Server.Messages;
 using RemoteNET.Utils;
 using ScubaDiver.API;
+using ScubaDiver.API.Interactions;
 
 namespace RemoteNET.Access
 {
@@ -150,6 +154,52 @@ namespace RemoteNET.Access
                                $"{strategyInfo}\n" +
                                $"{diverStates}\n" +
                                $"{clientRegInfo}");
+        }
+
+        /// <summary>Connects to a process on another computer that runs rnet-server</summary>
+        /// <param name="target">Id, or part of the name</param>
+        public static RemoteApp Connect(RemoteMachine machine, string target, RuntimeType runtime) => Connect(machine, machine.Find(target).Id, runtime);
+
+        public static RemoteApp Connect(RemoteMachine machine, int processId, RuntimeType runtime)
+        {
+            AttachedProcessMessage attached = machine.Attach(processId);
+            bool native = runtime == RuntimeType.Unmanaged;
+            if (!machine.WaitForDiver(processId, native))
+                throw new ConnectException(ConnectProblem.NoAnswer, $"The diver in {attached.Name} didn't answer in time");
+            return Register(machine.Open(attached, false), native ? machine.Open(attached, true) : null, $"{attached.Name} ({attached.Id}) on {machine.MachineName}");
+        }
+
+        private static RemoteApp Register(DiverCommunicator managed, DiverCommunicator native, string target)
+        {
+            RemoteAppsHub hub = new();
+            RemoteApp app = null;
+            try
+            {
+                // The managed side is also there to assist the native one
+                if (managed.RegisterClient())
+                    hub[RuntimeType.Managed] = app = new ManagedRemoteApp(null, managed, hub);
+                if (native != null)
+                    app = native.RegisterClient() ? new UnmanagedRemoteApp(null, native, hub) : null;
+            }
+            catch (Exception ex) when (ex is SocketException or IOException)
+            {
+                throw new ConnectException(ConnectProblem.NoAnswer, $"There is no answer from {target}: {ex.Message}", ex);
+            }
+            if (app == null)
+            {
+                string reason = "It didn't accept us as a client";
+                try
+                {
+                    (native ?? managed).Request<HelloResponse>("hello");
+                }
+                catch (Exception ex)
+                {
+                    reason = ex.Message;
+                }
+                throw new ConnectException(ConnectProblem.NoAnswer, $"Can't use {target}: {reason}");
+            }
+            NewAppCreated?.Invoke(app);
+            return app;
         }
 
         /// <summary>The injector returns before the diver is ready for connections. Give it time to start.</summary>

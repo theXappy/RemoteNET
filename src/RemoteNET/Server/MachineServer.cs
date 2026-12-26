@@ -24,7 +24,8 @@ namespace RemoteNET.Server
     // /attach and /wait make its processes connectable: clients then talk to the divers directly. The rest is optional.
     /// <summary>
     /// Lets <see cref="RemoteMachine"/> on other computers list the processes of this one, and connect to them.
-    /// Divers keep listening on this computer only: their traffic goes through the server's own port.
+    /// A diver listens on this computer only, until a client asks for its process. From then on it also listens at
+    /// the address that the client reached this server at, and the client talks to it directly.
     /// </summary>
     public sealed class MachineServer : IDisposable
     {
@@ -32,6 +33,7 @@ namespace RemoteNET.Server
         private readonly TcpListener _listener;
         private readonly string _key;
         private readonly CancellationTokenSource _stop = new();
+        private readonly ConcurrentDictionary<int, object> _attaching = new();
         private readonly ConcurrentDictionary<TcpClient, byte> _clients = new();
 
         public IPEndPoint Address => (IPEndPoint)_listener.LocalEndpoint;
@@ -76,6 +78,7 @@ namespace RemoteNET.Server
             try
             {
                 string from = client.Client.RemoteEndPoint?.ToString();
+                IPAddress reachedAt = ((IPEndPoint)client.Client.LocalEndPoint).Address;
                 NetworkStream stream = Pipe.Prepare(client).GetStream();
                 bool trusted = false;
                 while (!_stop.IsCancellationRequested)
@@ -95,7 +98,12 @@ namespace RemoteNET.Server
                     trusted = true;
                     try
                     {
-                        Respond(stream, HttpStatusCode.OK, Answer(request, from));
+                        switch (request.Url)
+                        {
+                            default:
+                                Respond(stream, HttpStatusCode.OK, Answer(request, from, reachedAt));
+                                break;
+                        }
                     }
                     catch (Exception ex) when (ex is not IOException { InnerException: SocketException })
                     {
@@ -125,7 +133,20 @@ namespace RemoteNET.Server
         private static void Respond(NetworkStream stream, HttpStatusCode status, byte[] body, string type) =>
             SimpleHttpProtocolParser.WriteResponse(stream, new HttpResponseSummary { StatusCode = status, Body = body, ContentType = type, OtherHeaders = new Dictionary<string, string>() });
 
-        private object Answer(HttpRequestSummary request, string from)
+        private static int Id(HttpRequestSummary request) => int.Parse(request.QueryString.Get("pid") ?? throw new ArgumentException("Missing pid"));
+        private static Process Get(int id)
+        {
+            try
+            {
+                return Process.GetProcessById(id);
+            }
+            catch (ArgumentException)
+            {
+                throw new ConnectException(ConnectProblem.Exited, "The process has ended");
+            }
+        }
+
+        private object Answer(HttpRequestSummary request, string from, IPAddress reachedAt)
         {
             switch (request.Url)
             {
@@ -135,6 +156,27 @@ namespace RemoteNET.Server
                     return LocalProcessLister.Instance.List();
                 case "/inspect":
                     return LocalProcessLister.Instance.Inspect((request.QueryString.Get("pids") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList());
+                case "/attach":
+                {
+                    using Process process = Get(Id(request));
+                    Log?.Invoke($"{from} connects to {process.ProcessName} ({process.Id})");
+                    // Two clients at once must not inject twice
+                    lock (_attaching.GetOrAdd(process.Id, _ => new object()))
+                        return DiverSetup.Ensure(process, null, _stop.Token);
+                }
+                case "/wait":
+                {
+                    using Process process = Get(Id(request));
+                    int port = (ushort)process.Id + (request.QueryString.Get("native") == "1" ? 2 : 0);
+                    if (!RemoteAppFactory.WaitForDiver(process, "127.0.0.1", port, _stop.Token))
+                        return false;
+                    if (!reachedAt.Equals(IPAddress.Loopback))
+                    {
+                        using DiverCommunicator diver = new("127.0.0.1", port);
+                        diver.Listen(reachedAt);
+                    }
+                    return true;
+                }
                 default:
                     throw new ArgumentException($"This server doesn't know {request.Url}. It may be older than its client");
             }

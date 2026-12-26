@@ -20,7 +20,7 @@ namespace RemoteNET.Processes
 {
     /// <summary>
     /// Another computer that runs rnet-server: lists its processes, and connects to them. Can be used from any thread.
-    /// Everything goes through the server's one port.
+    /// The server finds processes and prepares them. After that we talk to the divers in them directly.
     /// </summary>
     public sealed class RemoteMachine : IProcessLister, IDisposable
     {
@@ -28,6 +28,7 @@ namespace RemoteNET.Processes
         private readonly string _key;
         private readonly ConcurrentBag<TcpClient> _idle = new();
         private bool _disposed;
+        private IPAddress _address;
 
         public string Host { get; }
         public int Port { get; }
@@ -48,6 +49,33 @@ namespace RemoteNET.Processes
         public IReadOnlyList<ProcessDetails> Inspect(IReadOnlyCollection<int> ids) =>
             ids.Count == 0 ? Array.Empty<ProcessDetails>() : Ask<List<ProcessDetails>>("/inspect", new() { ["pids"] = string.Join(",", ids) });
 
+        /// <summary>Puts a diver into a process over there, unless there is one</summary>
+        internal AttachedProcessMessage Attach(int id, CancellationToken cancellation = default) => Ask<AttachedProcessMessage>("/attach", Of(id), cancellation: cancellation);
+
+        /// <summary>Waits until the diver is ready, and can be reached from here</summary>
+        internal bool WaitForDiver(int id, bool native, CancellationToken cancellation = default)
+        {
+            if (!Ask<bool>("/wait", Of(id, native), cancellation: cancellation))
+                return false;
+            int port = PortOf(id, native);
+            try
+            {
+                Dial(_address.ToString(), port).Dispose();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                throw new ConnectException(ConnectProblem.NoAnswer,
+                    $"Can't reach the process at {_address}:{port}: {ex.Message}. The firewall of {MachineName} may be blocking it", ex);
+            }
+        }
+
+        /// <summary>A direct connection to one side of a diver</summary>
+        internal DiverCommunicator Open(AttachedProcessMessage target, bool native) => new(_address.ToString(), PortOf(target.Id, native));
+
+        private static int PortOf(int id, bool native) => (ushort)id + (native ? 2 : 0);
+
+        private static Dictionary<string, string> Of(int id, bool native = false) => new() { ["pid"] = id.ToString(), ["native"] = native ? "1" : "0" };
         private T Ask<T>(string path, Dictionary<string, string> query = null, string body = null, CancellationToken cancellation = default) =>
             JsonSerializer.Deserialize<T>(Send(path, query, body, cancellation), ServerJson.Options);
 
@@ -93,18 +121,32 @@ namespace RemoteNET.Processes
 
         private TcpClient Dial()
         {
+            try
+            {
+                TcpClient client = Dial(Host, Port);
+                IPAddress address = ((IPEndPoint)client.Client.RemoteEndPoint).Address;
+                _address = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+                return client;
+            }
+            catch (Exception ex)
+            {
+                throw new ConnectException(ConnectProblem.ServerUnreachable, $"There is no answer from {Host}:{Port}: {ex.Message}. Is rnet-server running there?", ex);
+            }
+        }
+
+        private static TcpClient Dial(string host, int port)
+        {
             TcpClient client = new();
             try
             {
-                if (!client.ConnectAsync(Host, Port).Wait(TimeSpan.FromSeconds(6)))
+                if (!client.ConnectAsync(host, port).Wait(TimeSpan.FromSeconds(6)))
                     throw new TimeoutException("it didn't answer in time");
                 return Pipe.Prepare(client);
             }
             catch (Exception ex)
             {
                 client.Dispose();
-                string reason = (ex as AggregateException)?.InnerException?.Message ?? ex.Message;
-                throw new ConnectException(ConnectProblem.ServerUnreachable, $"There is no answer from {Host}:{Port}: {reason}. Is rnet-server running there?", ex);
+                throw (ex as AggregateException)?.InnerException ?? ex;
             }
         }
 
