@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using RemoteNET.Internal;
 using RemoteNET.Utils;
@@ -85,7 +86,7 @@ namespace RemoteNET.Processes
                 return roots[0];
             throw new TooManyProcessesException($"Several processes on {lister.MachineName} have '{idOrName}' in their name:\n" +
                                                 string.Join("\n", matches.Select(p => $"\t({p.Id}) {p.Name}")) +
-                                                "\nChoose one by its id, or with more of its name", Array.Empty<System.Diagnostics.Process>());
+                                                "\nChoose one by its id, or with more of its name", Array.Empty<Process>());
         }
     }
 }
