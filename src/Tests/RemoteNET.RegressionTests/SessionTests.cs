@@ -256,7 +256,7 @@ namespace RemoteNET.RegressionTests
         public async Task EndingASessionRemovesItsHooksAndLeavesOthersAlone()
         {
             ValueInfo cable = Find("Product", "Sku", "CB-004");
-            RemoteSession second = await RemoteSession.ConnectAsync(Target.Process);
+            LocalTargetSession second = await LocalTargetSession.ConnectAsync(Target.Process);
             second.Managed.AddRule(new AddRuleRequest { Method = Method("Product", "IsInStock"), Action = AddRuleRequest.Skip, Result = V(false) });
             Assert.That(Plain(Net.Call(cable, "IsInStock")), Is.EqualTo(false));
             second.Dispose();
