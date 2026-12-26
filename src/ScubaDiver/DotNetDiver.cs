@@ -70,7 +70,7 @@ namespace ScubaDiver
             RefreshRuntime();
             Logger.Debug("[DotNetDiver] Refreshed runtime");
 
-            endpointsMonitor = Task.Run(CallbacksEndpointsMonitor);
+            endpointsMonitor = Task.Factory.StartNew(CallbacksEndpointsMonitor, TaskCreationOptions.LongRunning);
 
             // This will runt the requests listener
             base.Start();
