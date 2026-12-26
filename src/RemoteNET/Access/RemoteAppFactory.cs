@@ -345,8 +345,6 @@ namespace RemoteNET.Access
             );
 
             InjectDll(target, kit, adapterExecutionArg);
-            if (targetDotNetVer == "native")
-                NativeMark.Set(target);
         }
 
         private static void HostDotNetRuntime(Process target, InjectionToolKit kit)

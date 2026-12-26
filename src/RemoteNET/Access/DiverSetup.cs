@@ -1,7 +1,6 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.IO;
 using System.Threading;
 using RemoteNET.Internal;
 using RemoteNET.Internal.Extensions;
@@ -9,32 +8,6 @@ using RemoteNET.Server;
 
 namespace RemoteNET.Access
 {
-    /// <summary>
-    /// Native programs get a .NET runtime along with a diver, and then look like .NET programs.
-    /// This remembers which ones were native before.
-    /// </summary>
-    internal static class NativeMark
-    {
-        private static string PathFor(Process process) => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RemoteNET", "native",
-            $"{process.Id}_{process.StartTime.ToUniversalTime().Ticks}");
-
-        public static bool IsOn(Process process) => File.Exists(PathFor(process));
-
-        public static void Set(Process process)
-        {
-            string path = PathFor(process);
-            string folder = Path.GetDirectoryName(path);
-            Directory.CreateDirectory(folder);
-            foreach (string old in Directory.GetFiles(folder))
-            {
-                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(old) > TimeSpan.FromDays(14))
-                    File.Delete(old);
-            }
-            File.WriteAllText(path, "");
-        }
-    }
-
     /// <summary>Puts a diver into a process of this computer, unless there is one</summary>
     internal static class DiverSetup
     {
@@ -43,7 +16,6 @@ namespace RemoteNET.Access
         {
             progress?.Report("Looking at the process");
             string framework;
-            bool isNative;
             DiverState state;
             try
             {
@@ -51,8 +23,6 @@ namespace RemoteNET.Access
                     throw new ConnectException(ConnectProblem.Exited, "The process has ended");
                 state = DiverDiscovery.QueryStatus(process, "127.0.0.1", (ushort)process.Id);
                 framework = process.GetSupportedTargetFramework();
-                // A native target has a .NET runtime too, once our diver is inside
-                isNative = framework == "native" || NativeMark.IsOn(process);
             }
             catch (Win32Exception ex)
             {
@@ -80,7 +50,7 @@ namespace RemoteNET.Access
             return new AttachedProcess
             {
                 Id = process.Id, Name = process.ProcessName, Started = process.StartTime.ToUniversalTime(),
-                Runtime = isNative ? "native" : framework, IsNative = isNative
+                Runtime = framework, IsNative = framework == "native"
             };
         }
     }
