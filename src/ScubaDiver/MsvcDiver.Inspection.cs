@@ -123,6 +123,76 @@ namespace ScubaDiver
             _ => DescribePrimitive(value)
         };
 
+        protected override ValueInfo Call(CallRequest request)
+        {
+            if (request.OnUiThread)
+                throw new NotSupportedException("Running on the UI thread is only supported on .NET targets");
+            bool isStatic = request.Target.Kind == ValueInfo.TypeRef;
+            (string owner, int offset) = isStatic ? (request.Target.Type, 0) : FindOwner(request.Target.Type, request.Method);
+            InvocationRequest invocation = new()
+            {
+                ObjAddress = isStatic ? 0 : request.Target.Address + (ulong)offset,
+                TypeFullName = owner,
+                MethodName = request.Method,
+                GenericArgsTypeFullNames = Array.Empty<string>(),
+                Parameters = request.Args.Select(ToNativeArgument).ToList()
+            };
+            if (!isStatic && request.Target.Address == 0)
+                throw new NullReferenceException("The target object is null");
+
+            string json = InvokeNative(invocation, out string returnType);
+            if (json.StartsWith("{\"error\":", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(JsonConvert.DeserializeObject<DiverError>(json).Error);
+            if (returnType == "void")
+                return new ValueInfo { Kind = ValueInfo.Void };
+
+            ObjectOrRemoteAddress result = JsonConvert.DeserializeObject<InvocationResults>(json).ReturnedObjectOrAddress;
+            if (result.IsNull)
+                return new ValueInfo { Kind = ValueInfo.Null, NativeType = returnType };
+            if (result.IsRemoteAddress)
+                return new ValueInfo { Kind = ValueInfo.Object, Type = result.Type, Address = result.RemoteAddress, NativeType = returnType };
+            return new ValueInfo { Kind = ValueInfo.Primitive, Type = result.Type, Encoded = result.EncodedObject, NativeType = returnType };
+        }
+
+        /// <summary>A non-virtual method belongs to the base class that declares it: find that class</summary>
+        /// <returns>Its name, and where its part of the object starts</returns>
+        private (string Type, int Offset) FindOwner(string fullTypeName, string methodName)
+        {
+            MsvcType type = FindType(fullTypeName);
+            bool Has(MsvcType t) => t.GetMethods().Any(m => m.Name == methodName || m.UndecoratedFunc.DecoratedName == methodName);
+            if (Has(type))
+                return (fullTypeName, 0);
+            ParseFullTypeName(fullTypeName, out string module, out _);
+            foreach (RttiBaseClasses.BaseClass baseClass in RttiBaseClasses.Of(type.TypeInfo))
+            {
+                MsvcType baseType = _typesManager.GetType(Filter.CreatePredicate(module), Filter.CreatePredicate(baseClass.Name))?.Upgrade();
+                if (baseType != null && Has(baseType))
+                    return ($"{module}!{baseClass.Name}", baseClass.Offset);
+            }
+            return (fullTypeName, 0);
+        }
+
+        private static ObjectOrRemoteAddress ToNativeArgument(ValueInfo info)
+        {
+            switch (info.Kind)
+            {
+                case ValueInfo.Null:
+                    return ObjectOrRemoteAddress.FromObj((ulong)0);
+                case ValueInfo.Object:
+                    return ObjectOrRemoteAddress.FromToken(info.Address, info.Type);
+                case ValueInfo.Primitive when info.Type == typeof(string).FullName:
+                    // The function may keep the pointer, so this small copy is never freed
+                    string text = (string)PrimitivesEncoder.Decode(info.Encoded, typeof(string));
+                    bool wide = info.NativeType?.Contains("wchar_t") == true;
+                    IntPtr copy = wide ? Marshal.StringToHGlobalUni(text) : Marshal.StringToCoTaskMemUTF8(text);
+                    return ObjectOrRemoteAddress.FromObj((ulong)copy);
+                case ValueInfo.Primitive:
+                    return new ObjectOrRemoteAddress { EncodedObject = info.Encoded, Type = info.Type };
+                default:
+                    throw new ArgumentException($"A value of kind '{info.Kind}' can't be sent");
+            }
+        }
+
         /// <summary>
         /// Such functions get a hidden argument: where to put the result. "?A" followed by V, U or T (class, struct,
         /// union) in the place of the return type is how MSVC mangles them. Pointers and references look different.

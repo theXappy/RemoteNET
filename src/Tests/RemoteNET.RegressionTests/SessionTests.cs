@@ -91,6 +91,16 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
+        public void HandlesSurviveGarbageCollections()
+        {
+            ValueInfo mouse = Find("Product", "Sku", "MS-002");
+            for (int i = 0; i < 3; i++)
+                Net.Call(RemoteInspector.ToType("System.GC"), "Collect");
+            Assert.That(Read(mouse, "Title"), Is.EqualTo("Wireless Mouse"));
+            Assert.That(Find("Product", "Sku", "MS-002").Handle, Is.EqualTo(mouse.Handle));
+        }
+
+        [Test]
         public void ReadsMembersWithoutRunningGetters()
         {
             ValueInfo alice = Find("Customer", "Name", "Alice Cohen");
@@ -142,6 +152,37 @@ namespace RemoteNET.RegressionTests
             Assert.That(Read(order, "Email"), Is.EqualTo(text));
             Net.WriteMember(order, "Email", V(before));
         }
+
+        [Test]
+        public void CallsMethodsAndReportsTheirExceptions()
+        {
+            ValueInfo service = Net.FindObjects($"{Ns}.ShopService", hold: true).Items.Single();
+            ValueInfo product = Net.Call(service, "FindProduct", new[] { V("KB-001") });
+            Assert.That(Plain(Net.Call(product, "IsInStock")), Is.EqualTo(true));
+
+            ValueInfo order = Net.FindObjects($"{Ns}.Order", hold: true).Items.First(o => Equals(Read(o, "OrderNumber"), 1001));
+            Assert.That(Plain(Net.Call(order, "Total", new[] { V(10) })), Is.EqualTo(548.01m));
+            Assert.That(() => Net.Call(order, "Total", new[] { V(200) }), Throws.TypeOf<RemoteException>().With.Message.Contains("discountPercent"));
+            Assert.That(() => Net.Call(order, "Total"), Throws.TypeOf<RemoteException>().With.Message.Contains("Overloads: Total(Decimal discountPercent)"));
+        }
+
+        [Test]
+        public void CreatesObjects()
+        {
+            ValueInfo created = Net.Call(RemoteInspector.ToType($"{Ns}.Product"), ".ctor", new[] { V("T-1"), V("Test"), V(5m), V(7) });
+            Net.Call(RemoteInspector.ToType("System.GC"), "Collect");
+            Assert.That(Read(created, "Stock"), Is.EqualTo(7), "A result must stay alive until it is released");
+        }
+
+        [Test]
+        public void PinnedObjectsKeepTheirAddress()
+        {
+            ValueInfo mouse = Find("Product", "Sku", "MS-002");
+            ValueInfo pinned = Net.Pin(mouse).Single();
+            Net.Call(RemoteInspector.ToType("System.GC"), "Collect");
+            Assert.That(Net.Pin(mouse).Single().Address, Is.EqualTo(pinned.Address));
+            Assert.That(Session.Memory.Read(pinned.Address, 64), Has.Some.Not.EqualTo(0));
+        }
     }
 
     [TestFixture, Category("Regression"), Category("Net10")]
@@ -162,6 +203,9 @@ namespace RemoteNET.RegressionTests
         protected override string TargetName => "MsvcShop";
         private RemoteInspector Native => Session.Native;
 
+        /// <summary>An int leaves the upper half of the register undefined</summary>
+        private static int Int(ValueInfo info) => (int)(ulong)(UIntPtr)Plain(info)!;
+
         private List<ValueInfo> Find(string type) => Native.FindObjects("MsvcShop*!" + type, hold: true).Items;
 
         private ulong AddressOf(string type, int index) => Target.StdoutLines.Select(l => l.Trim().Split(' '))
@@ -175,6 +219,34 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
+        public void CallsReturnIntegersDoublesPointersAndText()
+        {
+            ValueInfo keyboard = Find("Shop::Product").Single(p => p.Address == AddressOf("Shop::Product", 0));
+            Assert.That(Int(Native.Call(keyboard, "GetStock")), Is.EqualTo(12));
+            Assert.That(Plain(Native.Call(keyboard, "PriceFor", new[] { V(2) })), Is.EqualTo(699.80).Within(0.001));
+
+            ValueInfo kind = Native.Call(keyboard, "Kind");
+            ulong text = kind.Address != 0 ? kind.Address : (ulong)(UIntPtr)Plain(kind)!;
+            Assert.That(Encoding.ASCII.GetString(Session.Memory.Read(text, 7)), Is.EqualTo("Product"));
+
+            ValueInfo invoice = Find("Shop::Billing::Invoice").Single(p => p.Address == AddressOf("Shop::Billing::Invoice", 0));
+            Assert.That(Native.Call(invoice, "GetCustomer").Address, Is.EqualTo(AddressOf("Shop::Customer", 0)));
+            Assert.That(Plain(Native.Call(invoice, "GetAmount")), Is.EqualTo(608.90).Within(0.001));
+        }
+
+        [Test]
+        public void ReadsAndWritesMemory()
+        {
+            ulong keyboard = AddressOf("Shop::Product", 0);
+            byte[] bytes = Session.Memory.Read(keyboard, 0x60);
+            int offset = Enumerable.Range(0, bytes.Length / 4).Select(i => i * 4).First(o => BitConverter.ToInt32(bytes, o) == 101);
+            Session.Memory.Write(keyboard + (ulong)offset, BitConverter.GetBytes(777));
+            ValueInfo target = Find("Shop::Product").Single(p => p.Address == keyboard);
+            Assert.That(Int(Native.Call(target, "GetId")), Is.EqualTo(777));
+            Session.Memory.Write(keyboard + (ulong)offset, BitConverter.GetBytes(101));
+        }
+
+        [Test]
         public void StaysNativeWithADotNetRuntimeInside()
         {
             Assert.That(Target.Process.GetSupportedTargetFramework(), Is.EqualTo("native"));
@@ -184,6 +256,14 @@ namespace RemoteNET.RegressionTests
         public void ListsBaseClasses()
         {
             Assert.That(Native.GetType("Shop::DigitalProduct", "MsvcShop.exe").BaseTypes, Is.EqualTo(new[] { "Shop::Product", "Shop::Entity" }));
+        }
+
+        [Test]
+        public void RefusesFunctionsThatReturnAClassByValue()
+        {
+            ValueInfo keyboard = Find("Shop::Product").First();
+            Assert.That(() => Native.Call(keyboard, "Describe"), Throws.TypeOf<RemoteException>());
+            Assert.That(Target.Process.HasExited, Is.False);
         }
     }
 }

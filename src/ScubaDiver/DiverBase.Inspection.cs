@@ -21,6 +21,8 @@ namespace ScubaDiver
     {
         public const int ProtocolVersion = 2;
         private static readonly TimeSpan SessionTimeout = TimeSpan.FromSeconds(60);
+        /// <summary>The session whose request runs target code on this thread, if any</summary>
+        [ThreadStatic] protected static string CurrentCaller;
 
         protected sealed class ClientSession
         {
@@ -56,6 +58,7 @@ namespace ScubaDiver
             Handle<ReadMembersRequest>("/read_members", ReadMembers);
             Handle<WriteMemberRequest>("/write_member", WriteMember);
             Handle<ReadItemsRequest>("/read_items", ReadItems);
+            Handle<CallRequest>("/call", req => RunAsCaller(req.Session, () => Call(req)));
 
             _sessionsTimer = new Timer(_ => EndAbandonedSessions(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         }
@@ -87,6 +90,7 @@ namespace ScubaDiver
         protected virtual ReadMembersResponse ReadMembers(ReadMembersRequest request) => throw NotForThisRuntime();
         protected virtual MemberValue WriteMember(WriteMemberRequest request) => throw NotForThisRuntime();
         protected virtual ReadItemsResponse ReadItems(ReadItemsRequest request) => throw NotForThisRuntime();
+        protected abstract ValueInfo Call(CallRequest request);
         /// <summary>Describes a value without running target code</summary>
         protected abstract ValueInfo Describe(object value);
 
@@ -119,6 +123,20 @@ namespace ScubaDiver
         private void End(ClientSession session)
         {
             ReleaseAll(session.Id);
+        }
+
+        protected static T RunAsCaller<T>(string session, Func<T> action)
+        {
+            string previous = CurrentCaller;
+            CurrentCaller = session;
+            try
+            {
+                return action();
+            }
+            finally
+            {
+                CurrentCaller = previous;
+            }
         }
 
         #endregion

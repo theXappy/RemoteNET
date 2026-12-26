@@ -618,6 +618,12 @@ namespace ScubaDiver
             var request = JsonConvert.DeserializeObject<InvocationRequest>(arg.Body);
             if (request == null)
                 return QuickError("Failed to deserialize body");
+            return InvokeNative(request, out _);
+        }
+
+        private string InvokeNative(InvocationRequest request, out string returnType)
+        {
+            returnType = null;
             nuint objAddress = (nuint)request.ObjAddress;
             bool isStaticCall = objAddress == 0;
 
@@ -671,6 +677,7 @@ namespace ScubaDiver
                                   $"Pass the mangled (decorated) name instead to pick one. Candidates: {candidates}");
             }
             UndecoratedFunction method = overloads.Single().UndecoratedFunc;
+            returnType = method.RetType;
             if (ReturnsClassByValue(method.DecoratedName))
                 return QuickError($"{request.MethodName} returns a class by value ({method.RetType}), which can't be called from outside yet");
 
