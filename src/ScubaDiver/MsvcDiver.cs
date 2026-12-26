@@ -16,6 +16,7 @@ using System.Reflection.Metadata;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace ScubaDiver
 {
@@ -58,7 +59,7 @@ namespace ScubaDiver
             }
 
             // Drops the hooks of clients that went away without unhooking (e.g. a killed rnet-trace).
-            System.Threading.Tasks.Task.Run(CallbacksEndpointsMonitor);
+            Task.Factory.StartNew(CallbacksEndpointsMonitor, TaskCreationOptions.LongRunning);
 
             base.Start();
         }
