@@ -1,3 +1,4 @@
+using System.Reflection;
 using RemoteNET.Access;
 
 namespace RemoteNET.RegressionTests
@@ -224,6 +225,26 @@ namespace RemoteNET.RegressionTests
             dsb.Append("order-");
             dsb.Append("42");
             Assert.That((string)dsb.ToString(), Is.EqualTo("order-42"));
+        }
+
+        [Test]
+        public void HeldObjectsDontMove()
+        {
+            // Equal to each other, but different objects
+            List<RemoteObject> held = Enumerable.Range(0, 100)
+                .Select(_ => _app.Activator.CreateInstance(typeof(Version), 1, 2))
+                .ToList();
+            List<ulong> addresses = held.Select(o => o.RemoteToken).ToList();
+            Assert.That(addresses, Is.Unique);
+
+            Type gc = _app.GetRemoteType("System.GC");
+            MethodInfo collect = gc.GetMethods().Single(m => m.Name == "Collect" && m.GetParameters().Length == 0);
+            for (int i = 0; i < 3; i++)
+                collect.Invoke(null, Array.Empty<object>());
+
+            IEnumerable<ulong> inHeap = _app.QueryInstances("System.Version").Select(c => c.Address);
+            Assert.That(inHeap, Is.SupersetOf(addresses));
+            Assert.That(held.Select(o => (int)o.Dynamify().Minor), Has.All.EqualTo(2));
         }
 
         //
