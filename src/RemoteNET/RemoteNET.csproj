@@ -16,6 +16,7 @@
 		<AssemblyVersion>1.0.4.22</AssemblyVersion>
 		<FileVersion>1.0.4.22</FileVersion>
 		<LangVersion>Latest</LangVersion>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 	</PropertyGroup>
 
 	<ItemGroup>
