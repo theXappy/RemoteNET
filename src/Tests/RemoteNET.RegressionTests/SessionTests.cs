@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using RemoteNET.Access;
 using RemoteNET.Internal.Extensions;
+using ScubaDiver.API.Interactions;
 
 namespace RemoteNET.RegressionTests
 {
@@ -60,6 +61,16 @@ namespace RemoteNET.RegressionTests
     {
         private const string Ns = "RemoteNET.RegressionTargets.Shop";
         private RemoteInspector Net => Session.Managed;
+
+        [Test]
+        public void FindsObjectsAndCounts()
+        {
+            var found = Net.FindObjects($"{Ns}.*", limit: 3);
+            Assert.That(found.Items, Has.Count.EqualTo(3));
+            Assert.That(found.CountsByType[$"{Ns}.Customer"], Is.EqualTo(3));
+            Assert.That(found.CountsByType[$"{Ns}.Order"], Is.EqualTo(2));
+            Assert.That(found.Total, Is.GreaterThanOrEqualTo(12));
+        }
     }
 
     [TestFixture, Category("Regression"), Category("Net10")]
@@ -79,6 +90,18 @@ namespace RemoteNET.RegressionTests
     {
         protected override string TargetName => "MsvcShop";
         private RemoteInspector Native => Session.Native;
+
+        private List<ValueInfo> Find(string type) => Native.FindObjects("MsvcShop*!" + type, hold: true).Items;
+
+        private ulong AddressOf(string type, int index) => Target.StdoutLines.Select(l => l.Trim().Split(' '))
+            .Where(p => p.Length == 3 && p[0] == "OBJ" && p[1] == type).Select(p => Convert.ToUInt64(p[2], 16)).ElementAt(index);
+
+        [Test]
+        public void FindsExactlyTheLiveObjects()
+        {
+            Assert.That(Find("Shop::Customer").Select(o => o.Address), Is.EquivalentTo(Enumerable.Range(0, 3).Select(i => AddressOf("Shop::Customer", i))));
+            Assert.That(Find("Shop::DigitalProduct"), Has.Count.EqualTo(2));
+        }
 
         [Test]
         public void StaysNativeWithADotNetRuntimeInside()

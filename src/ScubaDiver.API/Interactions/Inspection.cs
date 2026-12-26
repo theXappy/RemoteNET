@@ -3,6 +3,35 @@ using ScubaDiver.API.Interactions.Callbacks;
 
 namespace ScubaDiver.API.Interactions
 {
+    /// <summary>
+    /// A value inside the target, or a value sent to it.
+    /// Managed objects are identified by <see cref="Handle"/>, which stays valid when the garbage collector moves
+    /// the object. Native objects are identified by <see cref="Address"/>.
+    /// </summary>
+    public class ValueInfo
+    {
+        public const string Null = "null";
+        public const string Primitive = "value";
+        public const string Object = "object";
+        public const string Void = "void";
+        public const string TypeRef = "type";
+
+        public string Kind { get; set; }
+        /// <summary>Full type name</summary>
+        public string Type { get; set; }
+        public string Assembly { get; set; }
+        /// <summary>For <see cref="Primitive"/>: the value, as written by PrimitivesEncoder</summary>
+        public string Encoded { get; set; }
+        public ulong Address { get; set; }
+        /// <summary>Native targets: the C++ type, when it says more than <see cref="Type"/> (like "int" for a raw register)</summary>
+        public string NativeType { get; set; }
+        public long Handle { get; set; }
+        /// <summary>Number of items, for arrays and collections</summary>
+        public int? Count { get; set; }
+        /// <summary>Set when a long string was cut. Holds the full length.</summary>
+        public int? FullLength { get; set; }
+    }
+
     public class HelloResponse
     {
         public int ProtocolVersion { get; set; }
@@ -20,5 +49,28 @@ namespace ScubaDiver.API.Interactions
     public class SessionRequest
     {
         public string Session { get; set; }
+    }
+
+    public class FindObjectsRequest : SessionRequest
+    {
+        /// <summary>Full type name. '*' matches any text</summary>
+        public string TypeFilter { get; set; }
+        public bool IncludeDerived { get; set; }
+        /// <summary>Most objects to return. 0 returns only the counts</summary>
+        public int Limit { get; set; }
+        /// <summary>Keep the returned objects alive until released</summary>
+        public bool Hold { get; set; }
+    }
+
+    public class FindObjectsResponse
+    {
+        public int Total { get; set; }
+        public Dictionary<string, int> CountsByType { get; set; } = new();
+        public List<ValueInfo> Items { get; set; } = new();
+    }
+
+    public class ObjectsRequest : SessionRequest
+    {
+        public List<ValueInfo> Objects { get; set; } = new();
     }
 }
