@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management;
+using System.Net.Sockets;
 using System.Threading;
 using InjectableDotNetHost.Injector;
 using RemoteNET.Internal;
@@ -11,6 +12,7 @@ using RemoteNET.Processes;
 using RemoteNET.Server;
 using RemoteNET.Utils;
 using ScubaDiver.API;
+using ScubaDiver.API.Interactions;
 
 namespace RemoteNET.Access
 {
@@ -196,7 +198,7 @@ namespace RemoteNET.Access
                 if (native != null)
                     app = native.RegisterClient() ? new UnmanagedRemoteApp(null, native, hub) : null;
             }
-            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException)
+            catch (Exception ex) when (ex is SocketException or IOException)
             {
                 throw new ConnectException(ConnectProblem.NoAnswer, $"There is no answer from {target}: {ex.Message}", ex);
             }
@@ -205,7 +207,7 @@ namespace RemoteNET.Access
                 string reason = "It didn't accept us as a client";
                 try
                 {
-                    (native ?? managed).Request<ScubaDiver.API.Interactions.HelloResponse>("hello");
+                    (native ?? managed).Request<HelloResponse>("hello");
                 }
                 catch (Exception ex)
                 {
