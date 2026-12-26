@@ -607,6 +607,9 @@ namespace ScubaDiver
             return resolved;
         }
 
+        protected override object ToResult(ObserveTarget method, ValueInfo value) =>
+            ToObject(value, (ResolveMethod(method) as MethodInfo)?.ReturnType);
+
         protected override ulong AddressForHook(ValueInfo instance) =>
             instance == null || instance.Kind == ValueInfo.Null ? 0 : _freezer.Pin(ToObject(instance, null));
 

@@ -193,11 +193,55 @@ namespace ScubaDiver
             }
         }
 
+        #region Hooks
+
+        protected override object ReadPath(string path, object instance, object[] args)
+        {
+            if (path == "this")
+                return (instance as NativeObject)?.Address ?? 0;
+            if (path.StartsWith("arg") && int.TryParse(path.Substring(3), out int index) && index < args.Length)
+            {
+                return args[index] switch
+                {
+                    NativeObject native => native.Address,
+                    var other => other
+                };
+            }
+            throw new ArgumentException($"'{path}' is not 'this' or one of the arguments. Members can't be read on native targets");
+        }
+
+        protected override object ToResult(ObserveTarget method, ValueInfo value)
+        {
+            object result = value.Kind switch
+            {
+                ValueInfo.Null => (nuint)0,
+                ValueInfo.Object => (nuint)value.Address,
+                ValueInfo.Primitive => PrimitivesEncoder.Decode(value.Encoded, value.Type),
+                _ => throw new ArgumentException($"A value of kind '{value.Kind}' can't be returned")
+            };
+            return result is string
+                ? throw new ArgumentException("Returning text from a native function is not supported")
+                : result;
+        }
+
+        protected override ulong AddressForHook(ValueInfo instance) => instance?.Address ?? 0;
+
+        protected override string RiskOfHooking(ObserveTarget method)
+        {
+            if (method.DecoratedName?.EndsWith("ZZ") == true)
+                return "This function takes a variable number of arguments. Hooking those can crash the target";
+            if (ReturnsClassByValue(method.DecoratedName))
+                return "This function returns a class by value. Its arguments can't be read correctly";
+            return null;
+        }
+
         /// <summary>
         /// Such functions get a hidden argument: where to put the result. "?A" followed by V, U or T (class, struct,
         /// union) in the place of the return type is how MSVC mangles them. Pointers and references look different.
         /// </summary>
         private static bool ReturnsClassByValue(string mangledName) =>
             mangledName != null && Regex.IsMatch(mangledName, @"@@[A-Z]{2,4}\?[A-D][VUT]");
+
+        #endregion
     }
 }

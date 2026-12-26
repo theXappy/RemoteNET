@@ -15,7 +15,7 @@ using ScubaDiver.Hooking;
 namespace ScubaDiver
 {
     /// <summary>
-    /// Client sessions, and hooks that work without a round trip to the client: observers
+    /// Client sessions, and hooks that work without a round trip to the client: observers and rules
     /// </summary>
     public abstract partial class DiverBase
     {
@@ -100,6 +100,7 @@ namespace ScubaDiver
             Handle<ObserveRequest>("/observe", Observe);
             Handle<TokensRequest>("/unhook", Unhook);
             Handle<PollCallsRequest>("/poll_calls", PollCalls);
+            Handle<AddRuleRequest>("/add_rule", AddRule);
 
             _sessionsTimer = new Timer(_ => EndAbandonedSessions(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         }
@@ -135,8 +136,10 @@ namespace ScubaDiver
         /// <summary>Describes a value without running target code</summary>
         protected abstract ValueInfo Describe(object value);
         /// <summary>Reads a path like "this.Name" during a call</summary>
-        protected virtual object ReadPath(string path, object instance, object[] args) => throw NotForThisRuntime();
-        protected virtual ulong AddressForHook(ValueInfo instance) => throw NotForThisRuntime();
+        protected abstract object ReadPath(string path, object instance, object[] args);
+        /// <summary>Turns a value from the client into one the hooked method can return</summary>
+        protected abstract object ToResult(ObserveTarget method, ValueInfo value);
+        protected abstract ulong AddressForHook(ValueInfo instance);
         /// <returns>Why this method shouldn't be hooked, or null</returns>
         protected virtual string RiskOfHooking(ObserveTarget method) => null;
         /// <returns>False when a hook only sees the start of this method (managed constructors)</returns>
@@ -424,6 +427,111 @@ namespace ScubaDiver
             }
             response.Dropped = Interlocked.Read(ref session.Dropped);
             return response;
+        }
+
+        #endregion
+
+        #region Rules
+
+        private ObserveResult AddRule(AddRuleRequest request)
+        {
+            ClientSession session = SessionOf(request);
+            string risk = RiskOfHooking(request.Method);
+            if (risk != null)
+                throw new InvalidOperationException(risk);
+            bool skip = request.Action == AddRuleRequest.Skip;
+            if (!skip && request.Action != AddRuleRequest.ReplaceResult)
+                throw new ArgumentException($"Unknown rule action '{request.Action}'");
+
+            object newResult = request.Result == null ? null : ToResult(request.Method, request.Result);
+            List<(string Path, string Op, object Value)> conditions = request.Conditions
+                .Select(c => (c.Path, c.Op, c.Value.Kind == ValueInfo.Null ? null : PrimitivesEncoder.Decode(c.Value.Encoded, c.Value.Type)))
+                .ToList();
+
+            HarmonyWrapper.HookCallback callback = (object self, object[] args, ref object result) =>
+            {
+                if (_insideHook)
+                    return true;
+                _insideHook = true;
+                try
+                {
+                    if (!conditions.All(c => Holds(ReadPath(c.Path, self, args), c.Op, c.Value)))
+                        return true;
+                    if (request.Result != null)
+                        result = newResult;
+                    return !skip;
+                }
+                catch (Exception ex)
+                {
+                    Logger.Debug("[DiverBase] Rule failed, the call continues unchanged: " + ex);
+                    return true;
+                }
+                finally
+                {
+                    _insideHook = false;
+                }
+            };
+
+            ulong instance = AddressForHook(request.Method.Instance);
+            Hook hook = Install(request.Method.ToHookRequest(skip ? "Prefix" : "Postfix", instance), callback);
+            int token = AssignCallbackToken();
+            session.Hooks[token] = new List<Hook> { hook };
+            return new ObserveResult { Token = token };
+        }
+
+        internal static bool Holds(object actual, string op, object expected)
+        {
+            if (op == "contains")
+                return actual != null && Text(actual).IndexOf(Text(expected), StringComparison.OrdinalIgnoreCase) >= 0;
+
+            int? order = null;
+            if (actual == null || expected == null)
+            {
+                if (actual == null && expected == null)
+                    order = 0;
+            }
+            else if (TryNumber(actual, out double left) && TryNumber(expected, out double right))
+            {
+                order = left.CompareTo(right);
+            }
+            else
+            {
+                order = string.CompareOrdinal(Text(actual), Text(expected));
+            }
+
+            return op switch
+            {
+                "==" => order == 0,
+                "!=" => order != 0,
+                "<" => order < 0,
+                "<=" => order <= 0,
+                ">" => order > 0,
+                ">=" => order >= 0,
+                _ => throw new ArgumentException($"Unknown comparison '{op}'")
+            };
+        }
+
+        private static string Text(object value) => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+
+        private static bool TryNumber(object value, out double number)
+        {
+            number = 0;
+            if (value is string || value is char || value is DateTime)
+                return false;
+            if (value is UIntPtr native)
+            {
+                number = native.ToUInt64();
+                return true;
+            }
+            try
+            {
+                number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         #endregion
