@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -71,12 +70,24 @@ namespace RemoteNET.Processes
         }
 
         /// <summary>A direct connection to one side of a diver</summary>
-        internal DiverCommunicator Open(AttachedProcessMessage target, bool native) => new(_address.ToString(), PortOf(target.Id, native));
+        internal DiverCommunicator Open(int id, bool native) => new(_address.ToString(), PortOf(id, native));
 
         private static int PortOf(int id, bool native) => (ushort)id + (native ? 2 : 0);
 
+        internal IReadOnlyList<ProcessModuleInfoMessage> Modules(int id) => Ask<List<ProcessModuleInfoMessage>>("/modules", Of(id));
+
+        /// <returns>Null when there is no such file</returns>
+        internal TargetFileMessage Describe(int id, string path, bool hash)
+        {
+            TargetFileMessage file = Ask<TargetFileMessage>("/file", new() { ["pid"] = id.ToString(), ["path"] = path, ["hash"] = hash ? "1" : "0" });
+            return file.Path == null ? null : file;
+        }
+
+        internal byte[] Download(int id, string path) => Send("/download", new() { ["pid"] = id.ToString(), ["path"] = path }, null, default);
+
         private static Dictionary<string, string> Of(int id, bool native = false) => new() { ["pid"] = id.ToString(), ["native"] = native ? "1" : "0" };
-        private T Ask<T>(string path, Dictionary<string, string> query = null, string body = null, CancellationToken cancellation = default) =>
+
+        internal T Ask<T>(string path, Dictionary<string, string> query = null, string body = null, CancellationToken cancellation = default) =>
             JsonSerializer.Deserialize<T>(Send(path, query, body, cancellation), ServerJson.Options);
 
         private byte[] Send(string path, Dictionary<string, string> query, string body, CancellationToken cancellation)

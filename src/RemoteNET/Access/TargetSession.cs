@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using RemoteNET.Server.Messages;
 using ScubaDiver.API;
@@ -69,6 +70,17 @@ namespace RemoteNET.Access
         /// <summary>Waits until one side of the diver is ready, and connects to it</summary>
         /// <returns>Null when it doesn't answer in time</returns>
         private protected abstract DiverCommunicator OpenDiver(bool native, CancellationToken cancellation);
+
+        /// <summary>The files that the target has loaded</summary>
+        public abstract IReadOnlyList<ProcessModuleInfoMessage> GetModules();
+
+        /// <summary>Looks at a file next to one that the target has loaded</summary>
+        /// <returns>Null when there is no such file</returns>
+        public abstract TargetFileMessage DescribeFile(string path, bool hash = false);
+
+        /// <summary>Makes a file of the target available on this computer</summary>
+        /// <returns>Null when there is no such file</returns>
+        public abstract string GetFile(string path);
 
         /// <summary>Connects a new session to both sides of the diver, or disposes it when that fails</summary>
         private protected static T Start<T>(T session, IProgress<string> progress, CancellationToken cancellation) where T : TargetSession
@@ -142,6 +154,10 @@ namespace RemoteNET.Access
                 try
                 {
                     reason = HasEnded() ? "The process has ended" : "The process stopped answering: " + ex.Message;
+                }
+                catch (ConnectException server)
+                {
+                    reason = server.Message;
                 }
                 catch (Exception)
                 {

@@ -166,7 +166,7 @@ namespace RemoteNET.Access
             bool native = runtime == RuntimeType.Unmanaged;
             if (!machine.WaitForDiver(processId, native))
                 throw new ConnectException(ConnectProblem.NoAnswer, $"The diver in {attached.Name} didn't answer in time");
-            return Register(machine.Open(attached, false), native ? machine.Open(attached, true) : null, $"{attached.Name} ({attached.Id}) on {machine.MachineName}");
+            return Register(machine.Open(processId, false), native ? machine.Open(processId, true) : null, $"{attached.Name} ({attached.Id}) on {machine.MachineName}");
         }
 
         private static RemoteApp Register(DiverCommunicator managed, DiverCommunicator native, string target)

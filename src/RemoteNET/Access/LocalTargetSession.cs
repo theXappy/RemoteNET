@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using RemoteNET.Server;
 using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 
@@ -33,5 +36,16 @@ namespace RemoteNET.Access
             int port = (ushort)ProcessId + (native ? 2 : 0);
             return RemoteAppFactory.WaitForDiver(_process, here, port, cancellation) ? new DiverCommunicator(here, port) : null;
         }
+
+        public override IReadOnlyList<ProcessModuleInfoMessage> GetModules()
+        {
+            // A Process remembers its modules, and more may be loaded by now
+            using Process now = Process.GetProcessById(ProcessId);
+            return TargetFiles.Modules(now);
+        }
+
+        public override TargetFileMessage DescribeFile(string path, bool hash = false) => File.Exists(path) ? TargetFiles.Describe(path, hash) : null;
+
+        public override string GetFile(string path) => File.Exists(path) ? path : null;
     }
 }

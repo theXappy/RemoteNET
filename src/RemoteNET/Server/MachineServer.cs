@@ -33,6 +33,7 @@ namespace RemoteNET.Server
         private readonly TcpListener _listener;
         private readonly string _key;
         private readonly CancellationTokenSource _stop = new();
+        private readonly ConcurrentDictionary<int, LocalProcessMemory> _memory = new();
         private readonly ConcurrentDictionary<int, object> _attaching = new();
         private readonly ConcurrentDictionary<TcpClient, byte> _clients = new();
 
@@ -100,6 +101,17 @@ namespace RemoteNET.Server
                     {
                         switch (request.Url)
                         {
+                            case "/download":
+                                string path = Allowed(request);
+                                using (FileStream file = Open(path))
+                                {
+                                    if (file.Length > int.MaxValue / 2)
+                                        throw new IOException($"{path} is too large");
+                                    byte[] bytes = new byte[file.Length];
+                                    file.ReadExactly(bytes);
+                                    Respond(stream, HttpStatusCode.OK, bytes, "application/octet-stream");
+                                }
+                                break;
                             default:
                                 Respond(stream, HttpStatusCode.OK, Answer(request, from, reachedAt));
                                 break;
@@ -110,6 +122,7 @@ namespace RemoteNET.Server
                         string kind = ex switch
                         {
                             ConnectException connect => connect.Problem.ToString(),
+                            AccessViolationException => "memory",
                             _ => null
                         };
                         Respond(stream, HttpStatusCode.InternalServerError, new ServerErrorMessage { Error = ex.Message, Kind = kind });
@@ -134,6 +147,13 @@ namespace RemoteNET.Server
             SimpleHttpProtocolParser.WriteResponse(stream, new HttpResponseSummary { StatusCode = status, Body = body, ContentType = type, OtherHeaders = new Dictionary<string, string>() });
 
         private static int Id(HttpRequestSummary request) => int.Parse(request.QueryString.Get("pid") ?? throw new ArgumentException("Missing pid"));
+        private static ulong At(HttpRequestSummary request) => ulong.Parse(request.QueryString.Get("address") ?? throw new ArgumentException("Missing address"));
+        private static int Size(HttpRequestSummary request)
+        {
+            int size = int.Parse(request.QueryString.Get("size") ?? throw new ArgumentException("Missing size"));
+            return size is >= 0 and <= LongestRequest ? size : throw new ArgumentException("Too much at once");
+        }
+
         private static Process Get(int id)
         {
             try
@@ -177,10 +197,63 @@ namespace RemoteNET.Server
                     }
                     return true;
                 }
+                case "/modules":
+                {
+                    using Process process = Get(Id(request));
+                    return TargetFiles.Modules(process);
+                }
+                case "/file":
+                {
+                    string path = Allowed(request);
+                    return File.Exists(path) ? TargetFiles.Describe(path, request.QueryString.Get("hash") == "1") : new TargetFileMessage();
+                }
+                case "/memory/read":
+                {
+                    byte[] buffer = new byte[Size(request)];
+                    int read = Memory(request).Read(At(request), buffer.AsSpan());
+                    return Convert.ToBase64String(buffer, 0, read);
+                }
+                case "/memory/write":
+                    Memory(request).Write(At(request), Convert.FromBase64String(request.BodyString));
+                    return true;
+                case "/memory/allocate":
+                    return Memory(request).Allocate(Size(request));
+                case "/memory/free":
+                    Memory(request).Free(At(request));
+                    return true;
                 default:
                     throw new ArgumentException($"This server doesn't know {request.Url}. It may be older than its client");
             }
         }
+
+        private LocalProcessMemory Memory(HttpRequestSummary request)
+        {
+            int id = Id(request);
+            if (_memory.TryGetValue(id, out LocalProcessMemory memory))
+            {
+                if (!memory.HasExited)
+                    return memory;
+                // Another process may have the same number by now
+                if (_memory.TryRemove(id, out memory))
+                    memory.Dispose();
+            }
+            return _memory.GetOrAdd(id, _ => new LocalProcessMemory(id));
+        }
+
+        /// <summary>Only files that belong to a process: those it has loaded, and what is next to them</summary>
+        private static string Allowed(HttpRequestSummary request)
+        {
+            string path = Path.GetFullPath(request.QueryString.Get("path") ?? throw new ArgumentException("Missing path"));
+            using Process process = Get(Id(request));
+            string folder = Path.GetDirectoryName(path);
+            return TargetFiles.Modules(process).Any(m => IsIn(folder, Path.GetDirectoryName(m.Path)))
+                ? path : throw new UnauthorizedAccessException($"{path} doesn't belong to {process.ProcessName}");
+        }
+
+        private static bool IsIn(string folder, string known) =>
+            folder != null && known != null && (folder.Equals(known, StringComparison.OrdinalIgnoreCase) || folder.Equals(Path.Combine(known, "WPF"), StringComparison.OrdinalIgnoreCase));
+
+        internal static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
         public void Dispose()
         {
@@ -188,6 +261,8 @@ namespace RemoteNET.Server
             _listener.Stop();
             foreach (TcpClient client in _clients.Keys)
                 client.Dispose();
+            foreach (LocalProcessMemory memory in _memory.Values)
+                memory.Dispose();
         }
     }
 }

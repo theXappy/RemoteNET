@@ -23,7 +23,12 @@ namespace RemoteNET.Access
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool VirtualFreeEx(IntPtr process, nuint address, nuint size, uint type);
 
+        [DllImport("kernel32.dll")]
+        private static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+
         private IntPtr _process;
+
+        internal bool HasExited => !GetExitCodeProcess(_process, out uint code) || code != 259 /* STILL_ACTIVE */;
 
         public LocalProcessMemory(int processId)
         {

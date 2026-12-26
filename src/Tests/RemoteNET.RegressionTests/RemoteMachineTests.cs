@@ -34,6 +34,40 @@ namespace RemoteNET.RegressionTests
         }
     }
 
+    // Everything that sessions can do must also work through a server
+
+    [TestFixture, Category("Regression"), Category("Net10"), Category("Remote")]
+    public class RemoteNet10SessionTests : Net10SessionTests
+    {
+        private ServerHere _server = null!;
+        protected override async Task<TargetSession> Open(Process target) => await NetworkTargetSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
+        public override void Cleanup() { base.Cleanup(); _server?.Dispose(); }
+    }
+
+    [TestFixture, Category("Regression"), Category("NetFramework"), Category("Remote")]
+    public class RemoteNetFrameworkSessionTests : NetFrameworkSessionTests
+    {
+        private ServerHere _server = null!;
+        protected override async Task<TargetSession> Open(Process target) => await NetworkTargetSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
+        public override void Cleanup() { base.Cleanup(); _server?.Dispose(); }
+    }
+
+    [TestFixture, Category("Regression"), Category("Msvc"), Category("Remote")]
+    public class RemoteMsvcSessionTests : MsvcSessionTests
+    {
+        private ServerHere _server = null!;
+        protected override async Task<TargetSession> Open(Process target) => await NetworkTargetSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
+        public override void Cleanup() { base.Cleanup(); _server?.Dispose(); }
+
+        [Test]
+        public void AttachedNativeProgramsStayNative()
+        {
+            ProcessDetails details = _server.Machine.Inspect(new[] { Target.Process.Id }).Single();
+            Assert.That(details.Kind, Is.EqualTo("MSVC C++"));
+            Assert.That(details.NativeDiver, Is.EqualTo(DiverState.Alive));
+        }
+    }
+
     [TestFixture, Category("Regression"), Category("Net10"), Category("Remote")]
     public class RemoteMachineTests
     {
@@ -104,6 +138,54 @@ namespace RemoteNET.RegressionTests
             {
                 app.HookingManager.UnhookMethod(method, callback);
             }
+        }
+
+        [Test]
+        public async Task OnlyFilesOfTheTargetAreShared()
+        {
+            using NetworkTargetSession session = await NetworkTargetSession.ConnectAsync(_server.Machine, _target.Process.Id);
+            string exe = session.GetModules()[0].Path;
+            string copy = session.GetFile(exe);
+            Assert.That(copy, Is.Not.EqualTo(exe).IgnoreCase);
+            Assert.That(File.ReadAllBytes(copy), Is.EqualTo(File.ReadAllBytes(exe)));
+            Assert.That(session.GetFile(exe + ".nothing"), Is.Null);
+            string other = Path.Combine(Path.GetTempPath(), "remotenet-test.txt");
+            File.WriteAllText(other, "private");
+            try
+            {
+                Assert.That(() => session.GetFile(other), Throws.TypeOf<RemoteMachineException>().With.Message.Contains("doesn't belong"));
+            }
+            finally
+            {
+                File.Delete(other);
+            }
+        }
+
+        [Test]
+        public async Task ReservesMemoryThroughTheServer()
+        {
+            using NetworkTargetSession session = await NetworkTargetSession.ConnectAsync(_server.Machine, _target.Process.Id);
+            byte[] written = { 1, 2, 3, 4 };
+            ulong address = session.Memory.Allocate(written.Length);
+            session.Memory.Write(address, written);
+            // The same memory, without the server
+            using LocalProcessMemory local = new(_target.Process.Id);
+            Assert.That(local.Read(address, written.Length), Is.EqualTo(written));
+            session.Memory.Free(address);
+        }
+
+        [Test]
+        public async Task SessionsOutliveTheServer()
+        {
+            string key = ServerKey.Create();
+            using MachineServer server = new(IPAddress.Parse(ServerHere.Host), 0, key);
+            using RemoteMachine machine = new(ServerHere.Host, server.Address.Port, key);
+            using NetworkTargetSession session = await NetworkTargetSession.ConnectAsync(machine, _target.Process.Id);
+            server.Dispose();
+            session.Managed.Ping();
+            // Memory is read by the server, which says so instead of the session ending
+            Assert.That(() => session.Memory.Read(0x10000, new byte[8]),
+                Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.ServerUnreachable));
         }
     }
 
