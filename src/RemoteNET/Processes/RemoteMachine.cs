@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using RemoteNET.Access;
 using RemoteNET.Server;
+using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 using ScubaDiver.API.Protocol.SimpleHttp;
 
@@ -30,15 +31,15 @@ namespace RemoteNET.Processes
 
         public string Host { get; }
         public int Port { get; }
-        public ServerHello Hello { get; }
+        public ServerHelloMessage Hello { get; }
         public string MachineName => Hello.Machine;
 
         /// <exception cref="ConnectException">There is no server at this address, or it doesn't accept the key</exception>
         public RemoteMachine(string host, int port, string key)
         {
             (Host, Port, _key) = (host, port, key);
-            Hello = Ask<ServerHello>("/hello");
-            if (Hello?.Machine == null || Hello.Protocol != ServerHello.CurrentProtocol)
+            Hello = Ask<ServerHelloMessage>("/hello");
+            if (Hello?.Machine == null || Hello.Protocol != ServerHelloMessage.CurrentProtocol)
                 throw new ConnectException(ConnectProblem.ServerUnreachable, $"The server at {host}:{port} is from another version of RemoteNET");
         }
 
@@ -48,7 +49,7 @@ namespace RemoteNET.Processes
             ids.Count == 0 ? Array.Empty<ProcessDetails>() : Ask<List<ProcessDetails>>("/inspect", new() { ["pids"] = string.Join(",", ids) });
 
         /// <summary>Puts a diver into a process over there, unless there is one</summary>
-        internal AttachedProcess Attach(int id, CancellationToken cancellation = default) => Ask<AttachedProcess>("/attach", Of(id), cancellation: cancellation);
+        internal AttachedProcessMessage Attach(int id, CancellationToken cancellation = default) => Ask<AttachedProcessMessage>("/attach", Of(id), cancellation: cancellation);
 
         /// <summary>Waits until the diver is ready, and can be reached from here</summary>
         internal bool WaitForDiver(int id, bool native, CancellationToken cancellation = default)
@@ -73,12 +74,12 @@ namespace RemoteNET.Processes
 
         private static int PortOf(int id, bool native) => (ushort)id + (native ? 2 : 0);
 
-        internal IReadOnlyList<ProcessModuleInfo> Modules(int id) => Ask<List<ProcessModuleInfo>>("/modules", Of(id));
+        internal IReadOnlyList<ProcessModuleInfoMessage> Modules(int id) => Ask<List<ProcessModuleInfoMessage>>("/modules", Of(id));
 
         /// <returns>Null when there is no such file</returns>
-        internal TargetFile Describe(int id, string path, bool hash)
+        internal TargetFileMessage Describe(int id, string path, bool hash)
         {
-            TargetFile file = Ask<TargetFile>("/file", new() { ["pid"] = id.ToString(), ["path"] = path, ["hash"] = hash ? "1" : "0" });
+            TargetFileMessage file = Ask<TargetFileMessage>("/file", new() { ["pid"] = id.ToString(), ["path"] = path, ["hash"] = hash ? "1" : "0" });
             return file.Path == null ? null : file;
         }
 
@@ -171,10 +172,10 @@ namespace RemoteNET.Processes
             if (response.StatusCode == HttpStatusCode.OK)
                 return response.Body;
 
-            ServerError error = null;
+            ServerErrorMessage error = null;
             try
             {
-                error = JsonSerializer.Deserialize<ServerError>(response.Body, ServerJson.Options);
+                error = JsonSerializer.Deserialize<ServerErrorMessage>(response.Body, ServerJson.Options);
             }
             catch (JsonException)
             {

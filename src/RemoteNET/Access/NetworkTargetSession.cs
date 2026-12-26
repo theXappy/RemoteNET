@@ -7,7 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using RemoteNET.Processes;
-using RemoteNET.Server;
+using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 
 namespace RemoteNET.Access
@@ -18,7 +18,7 @@ namespace RemoteNET.Access
         /// <summary>The computer that the target runs on</summary>
         public RemoteMachine Machine { get; }
 
-        private NetworkTargetSession(RemoteMachine machine, AttachedProcess target) : base(target, new NetworkProcessMemory(machine, target.Id))
+        private NetworkTargetSession(RemoteMachine machine, AttachedProcessMessage target) : base(target, new NetworkProcessMemory(machine, target.Id))
         {
             Machine = machine;
         }
@@ -29,7 +29,7 @@ namespace RemoteNET.Access
             CancellationToken cancellation = default) => Task.Run(() =>
         {
             progress?.Report($"Preparing the process on {machine.MachineName}");
-            AttachedProcess target = machine.Attach(processId, cancellation);
+            AttachedProcessMessage target = machine.Attach(processId, cancellation);
             return Start(new NetworkTargetSession(machine, target), progress, cancellation);
         }, cancellation);
 
@@ -38,14 +38,14 @@ namespace RemoteNET.Access
         private protected override DiverCommunicator OpenDiver(bool native, CancellationToken cancellation) =>
             Machine.WaitForDiver(ProcessId, native, cancellation) ? Machine.Open(ProcessId, native) : null;
 
-        public override IReadOnlyList<ProcessModuleInfo> GetModules() => Machine.Modules(ProcessId);
+        public override IReadOnlyList<ProcessModuleInfoMessage> GetModules() => Machine.Modules(ProcessId);
 
-        public override TargetFile DescribeFile(string path, bool hash = false) => Machine.Describe(ProcessId, path, hash);
+        public override TargetFileMessage DescribeFile(string path, bool hash = false) => Machine.Describe(ProcessId, path, hash);
 
         /// <summary>Copies the file to this computer. Copies are kept for the next time</summary>
         public override string GetFile(string path)
         {
-            TargetFile file = DescribeFile(path);
+            TargetFileMessage file = DescribeFile(path);
             if (file == null)
                 return null;
             string which = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(

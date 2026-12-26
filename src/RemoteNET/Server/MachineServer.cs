@@ -13,11 +13,15 @@ using System.Threading.Tasks;
 using RemoteNET.Access;
 using RemoteNET.Internal;
 using RemoteNET.Processes;
+using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 using ScubaDiver.API.Protocol.SimpleHttp;
 
 namespace RemoteNET.Server
 {
+    // What rnet-server and its clients send each other: HTTP with JSON.
+    // A server for another system needs /hello, /processes and /inspect to be a process lister.
+    // /attach and /wait make its processes connectable: clients then talk to the divers directly. The rest is optional.
     /// <summary>
     /// Lets <see cref="RemoteMachine"/> on other computers list the processes of this one, and connect to them.
     /// A diver listens on this computer only, until a client asks for its process. From then on it also listens at
@@ -89,7 +93,7 @@ namespace RemoteNET.Server
                     {
                         Log?.Invoke($"{from} was refused: wrong key");
                         Thread.Sleep(500);
-                        Respond(stream, HttpStatusCode.Unauthorized, new ServerError { Error = "The key is wrong", Kind = nameof(ConnectProblem.WrongKey) });
+                        Respond(stream, HttpStatusCode.Unauthorized, new ServerErrorMessage { Error = "The key is wrong", Kind = nameof(ConnectProblem.WrongKey) });
                         return;
                     }
                     trusted = true;
@@ -121,7 +125,7 @@ namespace RemoteNET.Server
                             AccessViolationException => "memory",
                             _ => null
                         };
-                        Respond(stream, HttpStatusCode.InternalServerError, new ServerError { Error = ex.Message, Kind = kind });
+                        Respond(stream, HttpStatusCode.InternalServerError, new ServerErrorMessage { Error = ex.Message, Kind = kind });
                     }
                 }
             }
@@ -167,7 +171,7 @@ namespace RemoteNET.Server
             switch (request.Url)
             {
                 case "/hello":
-                    return new ServerHello { Protocol = ServerHello.CurrentProtocol, Machine = Environment.MachineName, System = "windows" };
+                    return new ServerHelloMessage { Protocol = ServerHelloMessage.CurrentProtocol, Machine = Environment.MachineName, System = "windows" };
                 case "/processes":
                     return LocalProcessLister.Instance.List();
                 case "/inspect":
@@ -201,7 +205,7 @@ namespace RemoteNET.Server
                 case "/file":
                 {
                     string path = Allowed(request);
-                    return File.Exists(path) ? TargetFiles.Describe(path, request.QueryString.Get("hash") == "1") : new TargetFile();
+                    return File.Exists(path) ? TargetFiles.Describe(path, request.QueryString.Get("hash") == "1") : new TargetFileMessage();
                 }
                 case "/memory/read":
                 {

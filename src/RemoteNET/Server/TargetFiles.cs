@@ -5,17 +5,18 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using RemoteNET.Server.Messages;
 
 namespace RemoteNET.Server
 {
     internal static class TargetFiles
     {
-        public static List<ProcessModuleInfo> Modules(Process process)
+        public static List<ProcessModuleInfoMessage> Modules(Process process)
         {
             try
             {
                 return process.Modules.Cast<ProcessModule>()
-                    .Select(m => new ProcessModuleInfo(m.ModuleName, m.FileName, (ulong)m.BaseAddress, m.ModuleMemorySize)).ToList();
+                    .Select(m => new ProcessModuleInfoMessage(m.ModuleName, m.FileName, (ulong)m.BaseAddress, m.ModuleMemorySize)).ToList();
             }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
             {
@@ -23,7 +24,7 @@ namespace RemoteNET.Server
             }
         }
 
-        public static TargetFile Describe(string path, bool hash)
+        public static TargetFileMessage Describe(string path, bool hash)
         {
             FileInfo file = new(path);
             FileVersionInfo version = FileVersionInfo.GetVersionInfo(path);
@@ -33,7 +34,7 @@ namespace RemoteNET.Server
                 using FileStream stream = MachineServer.Open(path);
                 sha = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
             }
-            return new TargetFile { Path = path, Size = file.Length, Modified = file.LastWriteTimeUtc, FileVersion = version.FileVersion, ProductVersion = version.ProductVersion, Sha256 = sha };
+            return new TargetFileMessage { Path = path, Size = file.Length, Modified = file.LastWriteTimeUtc, FileVersion = version.FileVersion, ProductVersion = version.ProductVersion, Sha256 = sha };
         }
     }
 }

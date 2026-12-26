@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using RemoteNET.Server;
+using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 
 namespace RemoteNET.Access
@@ -14,7 +15,7 @@ namespace RemoteNET.Access
     {
         private readonly Process _process;
 
-        private LocalTargetSession(Process process, AttachedProcess target) : base(target, new LocalProcessMemory(target.Id))
+        private LocalTargetSession(Process process, AttachedProcessMessage target) : base(target, new LocalProcessMemory(target.Id))
         {
             _process = process;
         }
@@ -23,7 +24,7 @@ namespace RemoteNET.Access
         public static Task<LocalTargetSession> ConnectAsync(Process process, IProgress<string> progress = null,
             CancellationToken cancellation = default) => Task.Run(() =>
         {
-            AttachedProcess target = DiverSetup.Ensure(process, progress, cancellation);
+            AttachedProcessMessage target = DiverSetup.Ensure(process, progress, cancellation);
             return Start(new LocalTargetSession(process, target), progress, cancellation);
         }, cancellation);
 
@@ -36,14 +37,14 @@ namespace RemoteNET.Access
             return RemoteAppFactory.WaitForDiver(_process, here, port, cancellation) ? new DiverCommunicator(here, port) : null;
         }
 
-        public override IReadOnlyList<ProcessModuleInfo> GetModules()
+        public override IReadOnlyList<ProcessModuleInfoMessage> GetModules()
         {
             // A Process remembers its modules, and more may be loaded by now
             using Process now = Process.GetProcessById(ProcessId);
             return TargetFiles.Modules(now);
         }
 
-        public override TargetFile DescribeFile(string path, bool hash = false) => File.Exists(path) ? TargetFiles.Describe(path, hash) : null;
+        public override TargetFileMessage DescribeFile(string path, bool hash = false) => File.Exists(path) ? TargetFiles.Describe(path, hash) : null;
 
         public override string GetFile(string path) => File.Exists(path) ? path : null;
     }

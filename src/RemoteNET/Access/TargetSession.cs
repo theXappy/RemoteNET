@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using RemoteNET.Server;
+using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 using ScubaDiver.API.Exceptions;
 
@@ -43,7 +43,7 @@ namespace RemoteNET.Access
     public abstract class TargetSession : IDisposable
     {
         private Timer _keepAlive;
-        private readonly AttachedProcess _target;
+        private readonly AttachedProcessMessage _target;
         private int _disposed;
 
         public int ProcessId => _target.Id;
@@ -63,7 +63,7 @@ namespace RemoteNET.Access
         /// <summary>Raised once, when the target ends or its diver stops answering</summary>
         public event Action<string> Lost;
 
-        private protected TargetSession(AttachedProcess target, IProcessMemory memory) => (_target, Memory) = (target, memory);
+        private protected TargetSession(AttachedProcessMessage target, IProcessMemory memory) => (_target, Memory) = (target, memory);
 
         private protected abstract bool HasEnded();
 
@@ -72,11 +72,11 @@ namespace RemoteNET.Access
         private protected abstract DiverCommunicator OpenDiver(bool native, CancellationToken cancellation);
 
         /// <summary>The files that the target has loaded</summary>
-        public abstract IReadOnlyList<ProcessModuleInfo> GetModules();
+        public abstract IReadOnlyList<ProcessModuleInfoMessage> GetModules();
 
         /// <summary>Looks at a file next to one that the target has loaded</summary>
         /// <returns>Null when there is no such file</returns>
-        public abstract TargetFile DescribeFile(string path, bool hash = false);
+        public abstract TargetFileMessage DescribeFile(string path, bool hash = false);
 
         /// <summary>Makes a file of the target available on this computer</summary>
         /// <returns>Null when there is no such file</returns>

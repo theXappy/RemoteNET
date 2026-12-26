@@ -10,7 +10,7 @@ using InjectableDotNetHost.Injector;
 using RemoteNET.Internal;
 using RemoteNET.Internal.Extensions;
 using RemoteNET.Processes;
-using RemoteNET.Server;
+using RemoteNET.Server.Messages;
 using RemoteNET.Utils;
 using ScubaDiver.API;
 using ScubaDiver.API.Interactions;
@@ -167,7 +167,7 @@ namespace RemoteNET.Access
 
         public static RemoteApp Connect(RemoteMachine machine, int processId, RuntimeType runtime)
         {
-            AttachedProcess attached = machine.Attach(processId);
+            AttachedProcessMessage attached = machine.Attach(processId);
             bool native = runtime == RuntimeType.Unmanaged;
             if (!machine.WaitForDiver(processId, native))
                 throw new ConnectException(ConnectProblem.NoAnswer, $"The diver in {attached.Name} didn't answer in time");
