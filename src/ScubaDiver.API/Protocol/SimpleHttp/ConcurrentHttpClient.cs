@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -116,7 +117,7 @@ namespace ScubaDiver.API.Protocol.SimpleHttp
             {
                 // The connection dropped after the check above, so nobody would signal us
                 _autoResetEvents.TryRemove(myId, out _);
-                throw new System.IO.IOException("The connection to the diver was lost.");
+                throw new IOException("The connection to the diver was lost.");
             }
 
             // Send
@@ -137,7 +138,7 @@ namespace ScubaDiver.API.Protocol.SimpleHttp
                 are.WaitOne();
             }
             if (!_isReaderAlive && !_responses.ContainsKey(myId))
-                throw new System.IO.IOException("The connection to the diver was lost.");
+                throw new IOException("The connection to the diver was lost.");
             if (!_responses.TryRemove(myId, out HttpResponseSummary val))
                 throw new Exception("AutoResetEvent was signaled but a response wasn't found in the responses dict.");
 

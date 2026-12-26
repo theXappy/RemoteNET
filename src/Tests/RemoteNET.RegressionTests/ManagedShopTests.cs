@@ -103,6 +103,27 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
+        public void QueryTypesTellsNoMatchFromFailure()
+        {
+            Assert.That(_app.QueryTypes(Ns + ".NoSuchType").ToList(), Is.Empty);
+
+            TargetProcess target = TargetProcess.Launch(TargetName);
+            RemoteApp app;
+            try
+            {
+                app = Connector.Connect(target.Process, RuntimeType.Managed);
+                Assert.That(app.QueryTypes(Ns + ".Customer").ToList(), Is.Not.Empty);
+            }
+            finally
+            {
+                target.Dispose();
+            }
+
+            // The type exists, so an empty list would be a wrong answer
+            Assert.That(() => app.QueryTypes(Ns + ".Customer").ToList(), Throws.Exception);
+        }
+
+        [Test]
         public void ResolvesRemoteTypeMembers()
         {
             Type customerType = _app.GetRemoteType($"{Ns}.Customer", TargetName);
