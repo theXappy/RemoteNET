@@ -577,5 +577,53 @@ namespace ScubaDiver
         }
 
         #endregion
+
+        #region Hooks
+
+        protected override object ReadPath(string path, object instance, object[] args)
+        {
+            string[] parts = path.Split('.');
+            object current;
+            if (parts[0] == "this")
+                current = instance;
+            else if (parts[0].StartsWith("arg") && int.TryParse(parts[0].Substring(3), out int index) && index < args.Length)
+                current = args[index];
+            else
+                throw new ArgumentException($"'{parts[0]}' is not 'this' or one of the arguments");
+
+            foreach (string name in parts.Skip(1))
+            {
+                if (current == null)
+                    return null;
+                current = ReadMember(FindMember(current.GetType(), name), current, true);
+            }
+            return current;
+        }
+
+        private MethodBase ResolveMethod(ObserveTarget method)
+        {
+            if (ResolveManagedHookTargetFunc(method.ToHookRequest("Prefix", 0), out MethodBase resolved, out string error))
+                throw new MissingMethodException(error);
+            return resolved;
+        }
+
+        protected override ulong AddressForHook(ValueInfo instance) =>
+            instance == null || instance.Kind == ValueInfo.Null ? 0 : _freezer.Pin(ToObject(instance, null));
+
+        protected override string RiskOfHooking(ObserveTarget method)
+        {
+            MethodBase resolved = ResolveMethod(method);
+            if (resolved.IsAbstract)
+                return "This method is abstract. Hook the methods that override it";
+            if (resolved.GetParameters().Length > 10)
+                return "Methods with more than 10 parameters can't be hooked";
+            if (resolved.ContainsGenericParameters)
+                return "Generic methods can't be hooked";
+            return null;
+        }
+
+        protected override bool CanHookReturn(ObserveTarget method) => method.MethodName != ".ctor";
+
+        #endregion
     }
 }

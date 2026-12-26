@@ -140,4 +140,87 @@ namespace ScubaDiver.API.Interactions
         /// <summary>Run on the UI thread of the target (WPF and WinForms)</summary>
         public bool OnUiThread { get; set; }
     }
+
+    /// <summary>A method to hook</summary>
+    public class ObserveTarget
+    {
+        public string TypeFullName { get; set; }
+        public string MethodName { get; set; }
+        /// <summary>Native targets only: exact mangled name</summary>
+        public string DecoratedName { get; set; }
+        public List<string> ParametersTypeFullNames { get; set; } = new();
+        public ValueInfo Instance { get; set; }
+
+        public FunctionHookRequest ToHookRequest(string position, ulong instanceAddress) => new()
+        {
+            TypeFullName = TypeFullName,
+            MethodName = MethodName,
+            DecoratedName = DecoratedName,
+            ParametersTypeFullNames = ParametersTypeFullNames,
+            HookPosition = position,
+            InstanceAddress = instanceAddress,
+        };
+    }
+
+    public class ObserveRequest : SessionRequest
+    {
+        public List<ObserveTarget> Methods { get; set; } = new();
+        /// <summary>Extra values to read during the call, like "this.Name" or "arg0.Total" (managed targets)</summary>
+        public List<string> Capture { get; set; }
+        public bool StackTraces { get; set; }
+        /// <summary>Allow hooking functions that are known to be risky (variadic ones)</summary>
+        public bool Force { get; set; }
+    }
+
+    public class ObserveResult
+    {
+        public int Token { get; set; }
+        public string Error { get; set; }
+    }
+
+    public class ObserveResponse
+    {
+        /// <summary>One per requested method, in the same order</summary>
+        public List<ObserveResult> Results { get; set; } = new();
+    }
+
+    public class TokensRequest : SessionRequest
+    {
+        /// <summary>Empty means all of the session's tokens</summary>
+        public List<int> Tokens { get; set; } = new();
+    }
+
+    public class PollCallsRequest : SessionRequest
+    {
+        public int Max { get; set; } = 1000;
+        /// <summary>How long to wait for the first call</summary>
+        public int WaitMs { get; set; }
+    }
+
+    public class CallRecord
+    {
+        public int Token { get; set; }
+        public long Sequence { get; set; }
+        public long TimeUtcTicks { get; set; }
+        public int ThreadId { get; set; }
+        public int Depth { get; set; }
+        /// <summary>-1 when unknown</summary>
+        public double DurationUs { get; set; } = -1;
+        /// <summary>False when the call ended without returning (an exception), or can't be followed to its end</summary>
+        public bool Returned { get; set; }
+        /// <summary>The session whose request caused this call, if any</summary>
+        public string CausedBy { get; set; }
+        public ValueInfo This { get; set; }
+        public List<ValueInfo> Args { get; set; }
+        public ValueInfo Result { get; set; }
+        public Dictionary<string, ValueInfo> Captured { get; set; }
+        public string StackTrace { get; set; }
+    }
+
+    public class PollCallsResponse
+    {
+        public List<CallRecord> Calls { get; set; } = new();
+        /// <summary>Calls lost since the session started, because they came faster than they were read</summary>
+        public long Dropped { get; set; }
+    }
 }

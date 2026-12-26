@@ -18,6 +18,8 @@ namespace RemoteNET.Access
 
         public DiverCommunicator Communicator { get; }
         public HelloResponse Hello { get; }
+        /// <summary>Compare with <see cref="CallRecord.CausedBy"/> to recognize calls this session made itself</summary>
+        public string SessionId => _session;
 
         internal RemoteInspector(DiverCommunicator communicator, string session)
         {
@@ -76,6 +78,12 @@ namespace RemoteNET.Access
                 ParameterTypes = parameterTypes?.ToList(),
                 OnUiThread = onUiThread
             });
+
+        public ObserveResponse Observe(ObserveRequest request) => Send<ObserveResponse>("observe", request);
+        /// <summary>Removes observers and rules. No tokens means all of this session's</summary>
+        public void Unhook(params int[] tokens) => Send<object>("unhook", new TokensRequest { Tokens = tokens.ToList() });
+        public PollCallsResponse PollCalls(int max = 1000, int waitMs = 0) =>
+            Send<PollCallsResponse>("poll_calls", new PollCallsRequest { Max = max, WaitMs = waitMs });
 
         public static ValueInfo ToValue(object value) => value switch
         {
