@@ -6,7 +6,6 @@ using System.Threading;
 using RemoteNET.Internal;
 using RemoteNET.Internal.Extensions;
 using RemoteNET.Server;
-using ScubaDiver.API;
 
 namespace RemoteNET.Access
 {
@@ -81,7 +80,7 @@ namespace RemoteNET.Access
             return new AttachedProcess
             {
                 Id = process.Id, Name = process.ProcessName, Started = process.StartTime.ToUniversalTime(),
-                Runtime = isNative ? "native" : framework, IsNative = isNative, Token = DiverTokens.Load(process)
+                Runtime = isNative ? "native" : framework, IsNative = isNative
             };
         }
     }
