@@ -171,15 +171,15 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
-        public async Task SessionsNoticeWhenTheServerStops()
+        public async Task SessionsOutliveTheServer()
         {
             ServerHere server = new();
             using RemoteSession session = await RemoteSession.ConnectAsync(server.Machine, _target.Process.Id);
-            string? reason = null;
-            session.Lost += r => reason = r;
             server.Dispose();
-            Assert.That(() => reason, Is.Not.Null.After(12_000, 100));
-            TestContext.Out.WriteLine(reason);
+            session.Managed.Ping();
+            // Memory is read by the server, which says so instead of the session ending
+            Assert.That(() => session.Memory.Read(0x10000, new byte[8]), Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.ServerUnreachable)
+                .Or.TypeOf<ObjectDisposedException>());
         }
     }
 
