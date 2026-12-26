@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management;
+using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using InjectableDotNetHost.Injector;
@@ -177,7 +178,7 @@ namespace RemoteNET.Access
         /// <param name="token">The diver's token. Can be left out for one that was started by the same user on this computer</param>
         public static RemoteApp ConnectToDiver(string host, int port, RuntimeType runtime, string token = null)
         {
-            if (token == null && System.Net.IPAddress.TryParse(host, out System.Net.IPAddress ip) && System.Net.IPAddress.IsLoopback(ip))
+            if (token == null && IPAddress.TryParse(host, out IPAddress ip) && IPAddress.IsLoopback(ip))
             {
                 Process process = Process.GetProcesses().FirstOrDefault(p => (ushort)p.Id == port && DiverTokens.Load(p) != null);
                 token = process == null ? null : DiverTokens.Load(process);
@@ -323,7 +324,7 @@ namespace RemoteNET.Access
             return newProc;
         }
 
-        private static void InjectDiver(Process target, ushort diverPort, string targetDotNetVer, InjectionToolKit kit, System.Net.IPAddress listenAddress)
+        private static void InjectDiver(Process target, ushort diverPort, string targetDotNetVer, InjectionToolKit kit, IPAddress listenAddress)
         {
             // Only programs that know this token can use the diver
             string token = DiverTokens.Create();

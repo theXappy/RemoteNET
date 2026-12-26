@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 
 namespace RemoteNET.Access
 {
@@ -14,9 +15,9 @@ namespace RemoteNET.Access
         public string TargetDllToProxy { get; set; } = null;
         /// <summary>
         /// Where a new diver listens. Normally only this computer can reach it. With another address, like
-        /// <see cref="System.Net.IPAddress.Any"/>, other computers can too. They need its token.
+        /// <see cref="IPAddress.Any"/>, other computers can too. They need its token.
         /// </summary>
-        public System.Net.IPAddress ListenAddress { get; set; } = null;
+        public IPAddress ListenAddress { get; set; } = null;
 
         public static ConnectionConfig Default => new ConnectionConfig();
         public static ConnectionConfig DllInjection => new ConnectionConfig { Strategy = ConnectionStrategy.DllInjection };

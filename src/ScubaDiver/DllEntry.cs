@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -60,7 +61,7 @@ namespace ScubaDiver
                 bool reverseProxy = args.Any(arg => arg == "reverse");
                 string token = args.FirstOrDefault(arg => arg.StartsWith("token="))?.Substring("token=".Length);
                 string listen = args.FirstOrDefault(arg => arg.StartsWith("listen="))?.Substring("listen=".Length);
-                System.Net.IPAddress address = listen == null ? null : System.Net.IPAddress.Parse(listen);
+                IPAddress address = listen == null ? null : IPAddress.Parse(listen);
                 if (string.IsNullOrEmpty(token))
                 {
                     // Not started by RemoteNET's injection (e.g. DLL hijacking): choose the token here
