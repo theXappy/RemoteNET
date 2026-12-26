@@ -22,10 +22,8 @@
 		<Compile Include="..\RegisteredMethodHookInfo.cs" />
 		<Compile Include="..\Utils\ClrExt.cs" Link="Utils\ClrExt.cs" />
 		<Compile Include="..\Utils\Converter.cs" Link="Utils\Converter.cs" />
-		<Compile Include="..\Utils\FreezeFuncsFactory.cs" Link="Utils\FreezeFuncsFactory.cs" />
 		<Compile Include="..\Utils\FrozenObjectsCollection.cs" Link="Utils\FrozenObjectsCollection.cs" />
 		<Compile Include="..\Utils\ObjectDumpFactory.cs" Link="Utils\ObjectDumpFactory.cs" />
-		<Compile Include="..\Utils\Pinnable.cs" Link="Utils\Pinnable.cs" />
 		<Compile Include="..\Utils\SmartLocksDict.cs" Link="Utils\SmartLocksDict.cs" />
 		<Compile Include="..\Utils\TypesResolver.cs" Link="Utils\TypesResolver.cs" />
 		<Compile Include="..\Utils\UnifiedAppDomain.cs" Link="Utils\UnifiedAppDomain.cs" />
@@ -56,7 +54,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Lib.Harmony" Version="2.3.5" />
+		<PackageReference Include="Lib.Harmony" Version="2.4.2" />
 		<PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
 		<PackageReference Include="Microsoft.Diagnostics.Runtime" Version="3.1.512801" />
 		<PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="6.0.0" />

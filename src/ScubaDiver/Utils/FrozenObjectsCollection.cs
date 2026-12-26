@@ -1,25 +1,34 @@
-﻿using System.Collections.Generic;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace ScubaDiver;
 
+/// <summary>
+/// Keeps objects at a fixed address, so the address can be used to refer to them.
+/// </summary>
 public class FrozenObjectsCollection
 {
-    private object _lock;
-    Dictionary<object, ulong> _frozenObjects;
-    private Task _freezerTask;
-    private ManualResetEvent _unfreezeRequested;
-
-
-    public FrozenObjectsCollection()
+    /// <summary>
+    /// Objects are told apart by reference. Using their own Equals and GetHashCode would run the target's code, and
+    /// mix up different objects that are equal to each other.
+    /// </summary>
+    private sealed class ReferenceComparer : IEqualityComparer<object>
     {
-        _lock = new object();
-        _frozenObjects = new Dictionary<object, ulong>();
-        _freezerTask = null;
-        _unfreezeRequested = null;
+        bool IEqualityComparer<object>.Equals(object x, object y) => ReferenceEquals(x, y);
+        int IEqualityComparer<object>.GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
     }
+
+    // GCHandle.Alloc refuses to pin objects that contain references. The runtime itself has no problem with them, and
+    // this private method puts an object in an existing handle without checking.
+    private static readonly MethodInfo _setHandleTarget =
+        typeof(GCHandle).GetMethod("InternalSet", BindingFlags.Static | BindingFlags.NonPublic);
+
+    private readonly object _lock = new object();
+    private readonly Dictionary<object, ulong> _addresses = new(new ReferenceComparer());
+    private readonly Dictionary<ulong, GCHandle> _handles = new();
 
     /// <summary>
     /// Return the address where an object is pinned. If the object isn't pinned, false is returned.
@@ -28,62 +37,21 @@ public class FrozenObjectsCollection
     public bool TryGetPinningAddress(object o, out ulong addr)
     {
         lock (_lock)
-        {
-            return _frozenObjects.TryGetValue(o, out addr);
-        }
-    }
-
-    private void PinInternal(object[] newfrozenObjects)
-    {
-        lock (_lock)
-        {
-            if (newfrozenObjects.Length == 0)
-            {
-                UnpinAll();
-                return;
-            }
-
-            ulong[] addresses = new ulong[newfrozenObjects.Length];
-            ManualResetEvent frozenFeedback = new ManualResetEvent(false);
-            ManualResetEvent unfreezeRequested = new ManualResetEvent(false);
-
-            // Call freeze
-            var func = FreezeFuncsFactory.Generate(newfrozenObjects.Length);
-            Task freezerTask = Task.Run(() => func(newfrozenObjects, addresses, frozenFeedback, unfreezeRequested));
-
-            // Wait for the freezer task to signal to us
-            frozenFeedback.WaitOne();
-
-
-            // Dispose of last Freezer
-            _unfreezeRequested?.Set();
-            _freezerTask?.Wait();
-
-            // Save new Task & event
-            _unfreezeRequested = unfreezeRequested;
-            _freezerTask = freezerTask;
-
-            // Now all addresses are set in the array. Re-create dict
-            _frozenObjects.Clear();
-            for (int i = 0; i < newfrozenObjects.Length; i++)
-            {
-                _frozenObjects[newfrozenObjects[i]] = addresses[i];
-            }
-        }
+            return _addresses.TryGetValue(o, out addr);
     }
 
     public ulong Pin(object o)
     {
         lock (_lock)
         {
-            if (_frozenObjects.TryGetValue(o, out ulong addr))
-                return addr;
+            if (_addresses.TryGetValue(o, out ulong address))
+                return address;
 
-            // Prepare parameters
-            object[] objs = _frozenObjects.Keys.Concat(new object[] { o }).ToArray();
-            PinInternal(objs);
-
-            return _frozenObjects[o];
+            GCHandle handle = AllocPinned(o);
+            address = GetAddress(o);
+            _addresses[o] = address;
+            _handles[address] = handle;
+            return address;
         }
     }
 
@@ -91,17 +59,9 @@ public class FrozenObjectsCollection
     {
         lock (_lock)
         {
-            foreach (var frozenObject in _frozenObjects)
-            {
-                if (frozenObject.Value == addr)
-                {
-                    o = frozenObject.Key;
-                    return true;
-                }
-            }
-
-            o = null;
-            return false;
+            bool found = _handles.TryGetValue(addr, out GCHandle handle);
+            o = found ? handle.Target : null;
+            return found;
         }
     }
 
@@ -113,18 +73,12 @@ public class FrozenObjectsCollection
     {
         lock (_lock)
         {
-            object[] objs = _frozenObjects
-                .Where(kvp => kvp.Value != objAddress)
-                .Select(kvp => kvp.Key)
-                .ToArray();
-
-            // Making sure that adress was even in the dictionary.
-            // Otherwise, we don't need to re-pin all objects.
-            if (objs.Length == _frozenObjects.Count)
+            if (!_handles.TryGetValue(objAddress, out GCHandle handle))
                 return false;
 
-            PinInternal(objs);
-
+            _addresses.Remove(handle.Target);
+            _handles.Remove(objAddress);
+            handle.Free();
             return true;
         }
     }
@@ -133,13 +87,37 @@ public class FrozenObjectsCollection
     {
         lock (_lock)
         {
-            // Dispose of last Freezer
-            _unfreezeRequested?.Set();
-            _freezerTask?.Wait();
-            _unfreezeRequested = null;
-            _freezerTask = null;
-
-            _frozenObjects.Clear();
+            foreach (GCHandle handle in _handles.Values)
+                handle.Free();
+            _handles.Clear();
+            _addresses.Clear();
         }
     }
+
+    private static GCHandle AllocPinned(object o)
+    {
+        if (_setHandleTarget == null)
+            throw new NotSupportedException("Can't pin objects: this .NET version has no GCHandle.InternalSet");
+
+        GCHandle handle = GCHandle.Alloc(null, GCHandleType.Pinned);
+        // The lowest bit only marks the handle as a pinned one
+        IntPtr rawHandle = (IntPtr)((long)GCHandle.ToIntPtr(handle) & ~1L);
+        // .NET Framework has a third parameter: whether to check the object like GCHandle.Alloc does
+        object[] args = _setHandleTarget.GetParameters().Length == 3
+            ? new object[] { rawHandle, o, false }
+            : new object[] { rawHandle, o };
+        try
+        {
+            _setHandleTarget.Invoke(null, args);
+        }
+        catch
+        {
+            handle.Free();
+            throw;
+        }
+        return handle;
+    }
+
+    /// <summary>The object's address. Only meaningful while the object is pinned.</summary>
+    private static unsafe ulong GetAddress(object o) => (ulong)*(UIntPtr*)Unsafe.AsPointer(ref o);
 }

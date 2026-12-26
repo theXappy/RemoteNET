@@ -25,10 +25,8 @@
 		<Compile Include="..\RegisteredUnmanagedMethodHookInfo.cs" />
 		<Compile Include="..\Utils\ClrExt.cs" Link="Utils\ClrExt.cs" />
 		<Compile Include="..\Utils\Converter.cs" Link="Utils\Converter.cs" />
-		<Compile Include="..\Utils\FreezeFuncsFactory.cs" Link="Utils\FreezeFuncsFactory.cs" />
 		<Compile Include="..\Utils\FrozenObjectsCollection.cs" Link="Utils\FrozenObjectsCollection.cs" />
 		<Compile Include="..\Utils\ObjectDumpFactory.cs" Link="Utils\ObjectDumpFactory.cs" />
-		<Compile Include="..\Utils\Pinnable.cs" Link="Utils\Pinnable.cs" />
 		<Compile Include="..\Utils\SmartLocksDict.cs" Link="Utils\SmartLocksDict.cs" />
 		<Compile Include="..\Utils\TypesResolver.cs" Link="Utils\TypesResolver.cs" />
 		<Compile Include="..\Utils\UnifiedAppDomain.cs" Link="Utils\UnifiedAppDomain.cs" />
@@ -88,7 +86,7 @@
 		  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 		</PackageReference>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
-		<PackageReference Include="Lib.Harmony" Version="2.3.5" />
+		<PackageReference Include="Lib.Harmony" Version="2.4.2" />
 		<PackageReference Include="NtApiDotNet" Version="1.1.33" />
 		<PackageReference Include="System.Drawing.Common" Version="10.0.2" />
 		<PackageReference Include="System.Formats.Asn1" Version="10.0.2" />
