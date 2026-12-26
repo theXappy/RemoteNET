@@ -18,8 +18,6 @@ namespace RemoteNET.Access
         AccessDenied,
         /// <summary>A diver was injected before but no longer answers. The target must be restarted</summary>
         DiverNotResponding,
-        /// <summary>The diver was started by a program whose token we can't read</summary>
-        Unauthorized,
         /// <summary>The diver is from a version of RemoteNET without the features sessions need</summary>
         OldDiver,
         InjectionFailed,
@@ -110,7 +108,7 @@ namespace RemoteNET.Access
             int port = (ushort)target.Id + (native ? 2 : 0);
             if (!RemoteAppFactory.WaitForDiver(process, here, port, cancellation))
                 return null;
-            DiverCommunicator communicator = new(here, port, token: target.Token);
+            DiverCommunicator communicator = new(here, port);
             try
             {
                 return new RemoteInspector(communicator, sessionId);
@@ -118,10 +116,8 @@ namespace RemoteNET.Access
             catch (RemoteException ex)
             {
                 communicator.Dispose();
-                throw ex.Message.Contains("Unauthorized")
-                    ? new ConnectException(ConnectProblem.Unauthorized, "Another user connected to this process. Restart it and try again", ex)
-                    : new ConnectException(ConnectProblem.OldDiver,
-                        "This process was connected by an older version of RemoteNET. Restart it and try again", ex);
+                throw new ConnectException(ConnectProblem.OldDiver,
+                    "This process was connected by an older version of RemoteNET. Restart it and try again", ex);
             }
         }
 
