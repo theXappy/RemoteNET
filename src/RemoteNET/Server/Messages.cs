@@ -35,8 +35,6 @@ namespace RemoteNET.Server
         /// <summary>"native", or a .NET version like "net8.0-windows"</summary>
         public string Runtime { get; init; }
         public bool IsNative { get; init; }
-        /// <summary>What the diver wants to see with every request</summary>
-        public string Token { get; init; }
     }
 
     internal static class ServerJson
