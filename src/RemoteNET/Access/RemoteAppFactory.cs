@@ -96,8 +96,7 @@ namespace RemoteNET.Access
             // Sometimes it'll just assist our Unmanaged App (which will be the return value)
             RemoteAppsHub hub = new RemoteAppsHub();
             WaitForDiver(target, diverAddr, runtime == RuntimeType.Unmanaged ? diverPort + 2 : diverPort);
-            string token = DiverTokens.Load(target);
-            DiverCommunicator managedCom = new DiverCommunicator(diverAddr, diverPort, token: token);
+            DiverCommunicator managedCom = new DiverCommunicator(diverAddr, diverPort);
             ManagedRemoteApp managedApp = null;
             if (managedCom.RegisterClient())
             {
@@ -115,7 +114,7 @@ namespace RemoteNET.Access
                     }
                     break;
                 case RuntimeType.Unmanaged:
-                    DiverCommunicator unmanagedCom = new DiverCommunicator(diverAddr, diverPort + 2, token: token);
+                    DiverCommunicator unmanagedCom = new DiverCommunicator(diverAddr, diverPort + 2);
                     if (unmanagedCom.RegisterClient())
                     {
                         var unmanagedApp = new UnmanagedRemoteApp(target, unmanagedCom, hub);
@@ -175,15 +174,9 @@ namespace RemoteNET.Access
         /// Connects to a diver that runs already, by its address. Hooks and events only work when it's on this computer.
         /// </summary>
         /// <param name="port">The diver's port, which is the id of its process. Its native side is 2 above</param>
-        /// <param name="token">The diver's token. Can be left out for one that was started by the same user on this computer</param>
-        public static RemoteApp ConnectToDiver(string host, int port, RuntimeType runtime, string token = null)
+        public static RemoteApp ConnectToDiver(string host, int port, RuntimeType runtime)
         {
-            if (token == null && IPAddress.TryParse(host, out IPAddress ip) && IPAddress.IsLoopback(ip))
-            {
-                Process process = Process.GetProcesses().FirstOrDefault(p => (ushort)p.Id == port && DiverTokens.Load(p) != null);
-                token = process == null ? null : DiverTokens.Load(process);
-            }
-            DiverCommunicator Open(int offset) => new(host, port + offset, token: token);
+            DiverCommunicator Open(int offset) => new(host, port + offset);
             return Register(Open(0), runtime == RuntimeType.Unmanaged ? Open(2) : null, $"the diver at {host}:{port}");
         }
 
@@ -214,9 +207,7 @@ namespace RemoteNET.Access
                 {
                     reason = ex.Message;
                 }
-                bool token = reason.Contains("Unauthorized");
-                throw new ConnectException(token ? ConnectProblem.Unauthorized : ConnectProblem.NoAnswer,
-                    token ? $"The token for {target} is missing or wrong" : $"Can't use {target}: {reason}");
+                throw new ConnectException(ConnectProblem.NoAnswer, $"Can't use {target}: {reason}");
             }
             NewAppCreated?.Invoke(app);
             return app;
@@ -326,10 +317,7 @@ namespace RemoteNET.Access
 
         private static void InjectDiver(Process target, ushort diverPort, string targetDotNetVer, InjectionToolKit kit, IPAddress listenAddress)
         {
-            // Only programs that know this token can use the diver
-            string token = DiverTokens.Create();
-            DiverTokens.Save(target, token);
-            string scubaDiverArgs = $"{diverPort}~token={token}";
+            string scubaDiverArgs = diverPort.ToString();
             if (listenAddress != null)
                 scubaDiverArgs += $"~listen={listenAddress}";
             if (target.IsUwpApp())

@@ -123,8 +123,6 @@ namespace RemoteNET.RegressionTests
             int port = (ushort)_target.Process.Id;
             using (RemoteApp app = RemoteAppFactory.ConnectToDiver("127.0.0.1", port, RuntimeType.Managed))
                 CheckHook(app);
-            Assert.That(() => RemoteAppFactory.ConnectToDiver("127.0.0.1", port, RuntimeType.Managed, "nonsense"),
-                Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.Unauthorized));
         }
 
         private static void CheckHook(RemoteApp app)

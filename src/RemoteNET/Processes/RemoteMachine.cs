@@ -53,7 +53,7 @@ namespace RemoteNET.Processes
         internal bool WaitForDiver(int id, bool native, CancellationToken cancellation = default) => Ask<bool>("/wait", Of(id, native), cancellation: cancellation);
 
         internal DiverCommunicator Open(AttachedProcess target, bool native) =>
-            new(Host, (ushort)target.Id + (native ? 2 : 0), new Route(this, target.Id, native), target.Token);
+            new(Host, (ushort)target.Id + (native ? 2 : 0), new Route(this, target.Id, native));
 
         internal IReadOnlyList<ProcessModuleInfo> Modules(int id) => Ask<List<ProcessModuleInfo>>("/modules", Of(id));
 
