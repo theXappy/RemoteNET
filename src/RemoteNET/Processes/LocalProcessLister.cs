@@ -97,8 +97,7 @@ namespace RemoteNET.Processes
                 try
                 {
                     _ = process.Handle; // Fails for processes that we can't open
-                    // Once a diver is inside, native programs have a .NET runtime too
-                    runtime = NativeMark.IsOn(process) ? "native" : process.GetSupportedTargetFramework();
+                    runtime = process.GetSupportedTargetFramework();
                     if (runtime == "native")
                         msvc = MsvcClasses.AreIn(process);
                     if (ports.Contains((ushort)id))
