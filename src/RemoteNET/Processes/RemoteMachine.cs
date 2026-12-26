@@ -53,7 +53,7 @@ namespace RemoteNET.Processes
         internal bool WaitForDiver(int id, bool native, CancellationToken cancellation = default) => Ask<bool>("/wait", Of(id, native), cancellation: cancellation);
 
         internal DiverCommunicator Open(AttachedProcess target, bool native) =>
-            new(Host, (ushort)target.Id + (native ? 2 : 0), new Route(this, target.Id, native), target.Token);
+            new(Host, (ushort)target.Id + (native ? 2 : 0), new Route(this, target.Id, native));
 
         private static Dictionary<string, string> Of(int id, bool native = false) => new() { ["pid"] = id.ToString(), ["native"] = native ? "1" : "0" };
         private T Ask<T>(string path, Dictionary<string, string> query = null, string body = null, CancellationToken cancellation = default) =>

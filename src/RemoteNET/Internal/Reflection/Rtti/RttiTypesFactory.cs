@@ -338,6 +338,7 @@ namespace RemoteNET.RttiReflection
             }
         }
 
+        // A dictionary keyed by app that does not keep the app alive: once an app is garbage collected, its cached types go too.
         private static readonly ConditionalWeakTable<RemoteApp, TypesByName> _subTypesByApp = new();
 
         // C++ types that were mapped to C# ones
