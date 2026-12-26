@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management;
+using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using InjectableDotNetHost.Injector;
@@ -101,6 +102,8 @@ namespace RemoteNET.Access
             {
                 managedApp = new ManagedRemoteApp(target, managedCom, hub);
                 hub[RuntimeType.Managed] = managedApp;
+                if (config.ListenAddress != null)
+                    managedCom.Listen(config.ListenAddress);
             }
 
             switch (runtime)
@@ -116,6 +119,8 @@ namespace RemoteNET.Access
                     DiverCommunicator unmanagedCom = new DiverCommunicator(diverAddr, diverPort + 2);
                     if (unmanagedCom.RegisterClient())
                     {
+                        if (config.ListenAddress != null)
+                            unmanagedCom.Listen(config.ListenAddress);
                         var unmanagedApp = new UnmanagedRemoteApp(target, unmanagedCom, hub);
                         NewAppCreated?.Invoke(unmanagedApp);
                         return unmanagedApp;
@@ -167,6 +172,17 @@ namespace RemoteNET.Access
             if (!machine.WaitForDiver(processId, native))
                 throw new ConnectException(ConnectProblem.NoAnswer, $"The diver in {attached.Name} didn't answer in time");
             return Register(machine.Open(processId, false), native ? machine.Open(processId, true) : null, $"{attached.Name} ({attached.Id}) on {machine.MachineName}");
+        }
+
+        /// <summary>
+        /// Connects to a diver that runs already, by its address. On another computer, it has to listen for us:
+        /// see <see cref="ConnectionConfig.ListenAddress"/>.
+        /// </summary>
+        /// <param name="port">The diver's port, which is the id of its process. Its native side is 2 above</param>
+        public static RemoteApp ConnectToDiver(string host, int port, RuntimeType runtime)
+        {
+            DiverCommunicator Open(int offset) => new(host, port + offset);
+            return Register(Open(0), runtime == RuntimeType.Unmanaged ? Open(2) : null, $"the diver at {host}:{port}");
         }
 
         private static RemoteApp Register(DiverCommunicator managed, DiverCommunicator native, string target)

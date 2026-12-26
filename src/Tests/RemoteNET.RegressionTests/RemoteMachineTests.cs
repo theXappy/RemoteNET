@@ -121,6 +121,15 @@ namespace RemoteNET.RegressionTests
             CheckHook(app);
         }
 
+        [Test]
+        public void DiversCanBeUsedDirectly()
+        {
+            using (RemoteAppFactory.Connect(_server.Machine, _target.Process.Id, RuntimeType.Managed)) { }
+            int port = (ushort)_target.Process.Id;
+            using (RemoteApp app = RemoteAppFactory.ConnectToDiver("127.0.0.1", port, RuntimeType.Managed))
+                CheckHook(app);
+        }
+
         private static void CheckHook(RemoteApp app)
         {
             CandidateObject found = app.QueryInstances("*.ShopService", false).First();
@@ -192,6 +201,23 @@ namespace RemoteNET.RegressionTests
     [TestFixture, Category("Regression"), Category("Msvc"), Category("Remote")]
     public class ProcessKindTests
     {
+        [Test]
+        public void DiversOnlyListenElsewhereWhenAsked()
+        {
+            using TargetProcess target = TargetProcess.Launch("MsvcShop");
+            using (RemoteAppFactory.Connect(target.Process, RuntimeType.Unmanaged)) { }
+            // Another address of this computer, which doesn't make Windows Firewall ask
+            const string address = "127.0.0.7";
+            int port = (ushort)target.Process.Id;
+            Assert.That(() => RemoteAppFactory.ConnectToDiver(address, port, RuntimeType.Unmanaged), Throws.Exception);
+
+            // This also works for a diver that is there already
+            ConnectionConfig config = new() { Strategy = ConnectionStrategy.DllInjection, ListenAddress = IPAddress.Parse(address) };
+            using (RemoteAppFactory.Connect(target.Process, RuntimeType.Unmanaged, config)) { }
+            using RemoteApp app = RemoteAppFactory.ConnectToDiver(address, port, RuntimeType.Unmanaged);
+            Assert.That(app.QueryTypes("*!Shop::Inventory"), Is.Not.Empty);
+        }
+
         [Test]
         public void OnlyRealMsvcClassesCount()
         {
