@@ -161,26 +161,44 @@ public class Program
             var DiverCon = new DiverConnection(diverConnection);
             Log($" ~~~~> Diver Found: {diverConnection.Client.RemoteEndPoint} <~~~~~");
 
-            // Start accepting more clients
-            List<ClientConnection> clients = new List<ClientConnection>();
-            while (true)
+            // Other computers can only connect after a client asked for it
+            HashSet<IPAddress> others = new HashSet<IPAddress>();
+            void Listen(IPAddress address)
             {
-                Log("Waiting for connection...");
-                TcpClient clientConnection = listener.AcceptTcpClient();
-                Log("New client found! Linking to diver.");
-                var clientCon = new ClientConnection(clientConnection, DiverCon);
-
-                // A good time to clean up dead clients
-                Log($"Cleaning up clients list. Count Before: {clients.Count}");
-                clients = clients.Where(c => c.Alive).ToList();
-                Log($"Cleaning up clients list. Count After: {clients.Count}");
-
-                // Store current client so GC doesn't kill it
-                clients.Add(clientCon);
-                Log($"Added new client to list. New clients count: {clients.Count}");
+                lock (others)
+                {
+                    if (others.Contains(address))
+                        return;
+                    TcpListener other = new TcpListener(address, port);
+                    other.Start();
+                    others.Add(address);
+                    Task.Factory.StartNew(() => AcceptClients(other, DiverCon, Listen, Log), TaskCreationOptions.LongRunning);
+                }
             }
+
+            // Start accepting more clients
+            AcceptClients(listener, DiverCon, Listen, Log);
         }
     }
 
+    private static void AcceptClients(TcpListener listener, DiverConnection diver, Action<IPAddress> listen, Action<string> log)
+    {
+        List<ClientConnection> clients = new List<ClientConnection>();
+        while (true)
+        {
+            log("Waiting for connection...");
+            TcpClient clientConnection = listener.AcceptTcpClient();
+            log("New client found! Linking to diver.");
+            var clientCon = new ClientConnection(clientConnection, diver, listen);
 
+            // A good time to clean up dead clients
+            log($"Cleaning up clients list. Count Before: {clients.Count}");
+            clients = clients.Where(c => c.Alive).ToList();
+            log($"Cleaning up clients list. Count After: {clients.Count}");
+
+            // Store current client so GC doesn't kill it
+            clients.Add(clientCon);
+            log($"Added new client to list. New clients count: {clients.Count}");
+        }
+    }
 }

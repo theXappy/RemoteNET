@@ -19,7 +19,7 @@ namespace RemoteNET.Processes
 {
     /// <summary>
     /// Another computer that runs rnet-server: lists its processes, and connects to them. Can be used from any thread.
-    /// Everything goes through the server's one port.
+    /// The server finds processes and prepares them. After that we talk to the divers in them directly.
     /// </summary>
     public sealed class RemoteMachine : IProcessLister, IDisposable
     {
@@ -27,6 +27,7 @@ namespace RemoteNET.Processes
         private readonly string _key;
         private readonly ConcurrentBag<TcpClient> _idle = new();
         private bool _disposed;
+        private IPAddress _address;
 
         public string Host { get; }
         public int Port { get; }
@@ -50,10 +51,28 @@ namespace RemoteNET.Processes
         /// <summary>Puts a diver into a process over there, unless there is one</summary>
         internal AttachedProcess Attach(int id, CancellationToken cancellation = default) => Ask<AttachedProcess>("/attach", Of(id), cancellation: cancellation);
 
-        internal bool WaitForDiver(int id, bool native, CancellationToken cancellation = default) => Ask<bool>("/wait", Of(id, native), cancellation: cancellation);
+        /// <summary>Waits until the diver is ready, and can be reached from here</summary>
+        internal bool WaitForDiver(int id, bool native, CancellationToken cancellation = default)
+        {
+            if (!Ask<bool>("/wait", Of(id, native), cancellation: cancellation))
+                return false;
+            int port = PortOf(id, native);
+            try
+            {
+                Dial(_address.ToString(), port).Dispose();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                throw new ConnectException(ConnectProblem.NoAnswer,
+                    $"Can't reach the process at {_address}:{port}: {ex.Message}. The firewall of {MachineName} may be blocking it", ex);
+            }
+        }
 
-        internal DiverCommunicator Open(AttachedProcess target, bool native) =>
-            new(Host, (ushort)target.Id + (native ? 2 : 0), new Route(this, target.Id, native));
+        /// <summary>A direct connection to one side of a diver</summary>
+        internal DiverCommunicator Open(AttachedProcess target, bool native) => new(_address.ToString(), PortOf(target.Id, native));
+
+        private static int PortOf(int id, bool native) => (ushort)id + (native ? 2 : 0);
 
         internal IReadOnlyList<ProcessModuleInfo> Modules(int id) => Ask<List<ProcessModuleInfo>>("/modules", Of(id));
 
@@ -134,18 +153,32 @@ namespace RemoteNET.Processes
 
         private TcpClient Dial()
         {
+            try
+            {
+                TcpClient client = Dial(Host, Port);
+                IPAddress address = ((IPEndPoint)client.Client.RemoteEndPoint).Address;
+                _address = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+                return client;
+            }
+            catch (Exception ex)
+            {
+                throw new ConnectException(ConnectProblem.ServerUnreachable, $"There is no answer from {Host}:{Port}: {ex.Message}. Is rnet-server running there?", ex);
+            }
+        }
+
+        private static TcpClient Dial(string host, int port)
+        {
             TcpClient client = new();
             try
             {
-                if (!client.ConnectAsync(Host, Port).Wait(TimeSpan.FromSeconds(6)))
+                if (!client.ConnectAsync(host, port).Wait(TimeSpan.FromSeconds(6)))
                     throw new TimeoutException("it didn't answer in time");
                 return Pipe.Prepare(client);
             }
             catch (Exception ex)
             {
                 client.Dispose();
-                string reason = (ex as AggregateException)?.InnerException?.Message ?? ex.Message;
-                throw new ConnectException(ConnectProblem.ServerUnreachable, $"There is no answer from {Host}:{Port}: {reason}. Is rnet-server running there?", ex);
+                throw (ex as AggregateException)?.InnerException ?? ex;
             }
         }
 
@@ -181,98 +214,6 @@ namespace RemoteNET.Processes
             _disposed = true;
             while (_idle.TryTake(out TcpClient client))
                 client.Dispose();
-        }
-
-        /// <summary>To one side of one diver, and back</summary>
-        private sealed class Route : IDiverRoute
-        {
-            private readonly RemoteMachine _machine;
-            private readonly int _id;
-            private readonly bool _native;
-            private TcpClient _calls;
-
-            public Route(RemoteMachine machine, int id, bool native) => (_machine, _id, _native) = (machine, id, native);
-
-            public TcpClient Connect() => Open("/tunnel", Of(_id, _native), out _);
-
-            private TcpClient Open(string path, Dictionary<string, string> query, out byte[] answer)
-            {
-                TcpClient client = _machine.Dial();
-                try
-                {
-                    answer = _machine.Exchange(client, path, query, null);
-                    return client;
-                }
-                catch
-                {
-                    client.Dispose();
-                    throw;
-                }
-            }
-
-            public int OpenCallbacks(int localPort)
-            {
-                TcpClient calls = _calls = Open("/callbacks", new(), out byte[] port);
-                new Thread(() => Listen(calls, localPort)) { IsBackground = true, Name = "Calls from " + _machine.MachineName }.Start();
-                return JsonSerializer.Deserialize<int>(port, ServerJson.Options);
-            }
-
-            private void Listen(TcpClient calls, int localPort)
-            {
-                try
-                {
-                    while (true)
-                    {
-                        HttpResponseSummary call = SimpleHttpProtocolParser.ReadResponse(calls.GetStream(), default);
-                        string id = JsonSerializer.Deserialize<string>(call.Body, ServerJson.Options);
-                        _ = Task.Run(() => Answer(id, localPort));
-                    }
-                }
-                catch (Exception)
-                {
-                    // Closed, by us or by the server
-                }
-            }
-
-            private async Task Answer(string id, int localPort)
-            {
-                TcpClient far = null, near = new();
-                try
-                {
-                    far = Open("/callback", new() { ["id"] = id }, out _);
-                    near.Connect(IPAddress.Loopback, localPort);
-                    // The diver asks for the port on its side, and Windows only gives us requests for the port on ours
-                    byte[] head = ReadHead(far.GetStream(), localPort);
-                    near.GetStream().Write(head);
-                }
-                catch (Exception)
-                {
-                    far?.Dispose();
-                    near.Dispose();
-                    return;
-                }
-                await Pipe.Run(far, Pipe.Prepare(near)).ConfigureAwait(false);
-            }
-
-            private static byte[] ReadHead(NetworkStream stream, int localPort)
-            {
-                StringBuilder head = new();
-                while (!(head.Length >= 4 && head[^1] == '\n' && head[^2] == '\r' && head[^3] == '\n'))
-                {
-                    int letter = stream.ReadByte();
-                    if (letter < 0 || head.Length > 64 << 10)
-                        throw new IOException("The call ended early");
-                    head.Append((char)letter);
-                }
-                IEnumerable<string> lines = head.ToString().Split("\r\n").Select(l => l.StartsWith("Host:", StringComparison.OrdinalIgnoreCase) ? $"Host: 127.0.0.1:{localPort}" : l);
-                return Encoding.Latin1.GetBytes(string.Join("\r\n", lines));
-            }
-
-            public void CloseCallbacks()
-            {
-                _calls?.Dispose();
-                _calls = null;
-            }
         }
     }
 
