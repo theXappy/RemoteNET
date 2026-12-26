@@ -69,7 +69,7 @@ namespace RemoteNET.Processes
         }
 
         /// <summary>A direct connection to one side of a diver</summary>
-        internal DiverCommunicator Open(AttachedProcess target, bool native) => new(_address.ToString(), PortOf(target.Id, native));
+        internal DiverCommunicator Open(int id, bool native) => new(_address.ToString(), PortOf(id, native));
 
         private static int PortOf(int id, bool native) => (ushort)id + (native ? 2 : 0);
 

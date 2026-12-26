@@ -40,7 +40,7 @@ namespace RemoteNET.RegressionTests
     public class RemoteNet10SessionTests : Net10SessionTests
     {
         private ServerHere _server = null!;
-        protected override Task<RemoteSession> Open(Process target) => RemoteSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
+        protected override async Task<TargetSession> Open(Process target) => await NetworkTargetSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
         public override void Cleanup() { base.Cleanup(); _server?.Dispose(); }
     }
 
@@ -48,7 +48,7 @@ namespace RemoteNET.RegressionTests
     public class RemoteNetFrameworkSessionTests : NetFrameworkSessionTests
     {
         private ServerHere _server = null!;
-        protected override Task<RemoteSession> Open(Process target) => RemoteSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
+        protected override async Task<TargetSession> Open(Process target) => await NetworkTargetSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
         public override void Cleanup() { base.Cleanup(); _server?.Dispose(); }
     }
 
@@ -56,7 +56,7 @@ namespace RemoteNET.RegressionTests
     public class RemoteMsvcSessionTests : MsvcSessionTests
     {
         private ServerHere _server = null!;
-        protected override Task<RemoteSession> Open(Process target) => RemoteSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
+        protected override async Task<TargetSession> Open(Process target) => await NetworkTargetSession.ConnectAsync((_server = new ServerHere()).Machine, target.Id);
         public override void Cleanup() { base.Cleanup(); _server?.Dispose(); }
 
         [Test]
@@ -143,7 +143,7 @@ namespace RemoteNET.RegressionTests
         [Test]
         public async Task OnlyFilesOfTheTargetAreShared()
         {
-            using RemoteSession session = await RemoteSession.ConnectAsync(_server.Machine, _target.Process.Id);
+            using NetworkTargetSession session = await NetworkTargetSession.ConnectAsync(_server.Machine, _target.Process.Id);
             string exe = session.GetModules()[0].Path;
             string copy = session.GetFile(exe);
             Assert.That(copy, Is.Not.EqualTo(exe).IgnoreCase);
@@ -164,7 +164,7 @@ namespace RemoteNET.RegressionTests
         [Test]
         public async Task ReservesMemoryThroughTheServer()
         {
-            using RemoteSession session = await RemoteSession.ConnectAsync(_server.Machine, _target.Process.Id);
+            using NetworkTargetSession session = await NetworkTargetSession.ConnectAsync(_server.Machine, _target.Process.Id);
             byte[] written = { 1, 2, 3, 4 };
             ulong address = session.Memory.Allocate(written.Length);
             session.Memory.Write(address, written);
@@ -180,7 +180,7 @@ namespace RemoteNET.RegressionTests
             string key = ServerKey.Create();
             using MachineServer server = new(IPAddress.Parse(ServerHere.Host), 0, key);
             using RemoteMachine machine = new(ServerHere.Host, server.Address.Port, key);
-            using RemoteSession session = await RemoteSession.ConnectAsync(machine, _target.Process.Id);
+            using NetworkTargetSession session = await NetworkTargetSession.ConnectAsync(machine, _target.Process.Id);
             server.Dispose();
             session.Managed.Ping();
             // Memory is read by the server, which says so instead of the session ending
