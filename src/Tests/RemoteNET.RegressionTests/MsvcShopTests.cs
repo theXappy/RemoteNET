@@ -1,5 +1,7 @@
 using System.Reflection;
 using RemoteNET.Access;
+using RemoteNET.Common;
+using ScubaDiver.API.Hooking;
 
 namespace RemoteNET.RegressionTests
 {
@@ -162,6 +164,29 @@ namespace RemoteNET.RegressionTests
                 .ToList();
 
             Assert.That(points, Is.EqualTo(new long[] { 0, 450, 1200 }));
+        }
+
+        [Test]
+        public void HooksGetCharPointersAsAddresses()
+        {
+            RemoteObject customer = _app.GetRemoteObject(RealCandidates("Shop::Customer").First());
+            MethodInfo isNamed = customer.GetRemoteType().GetMethods((BindingFlags)0xffff).Single(m => m.Name == "IsNamed");
+            ulong name = _app.Marshal.CreateRemoteString("Alice Cohen");
+
+            object? hookedArg = null;
+            DynamifiedHookCallback hook = (HookContext context, dynamic instance, dynamic[] args, ref dynamic retValue) => hookedArg = args[0];
+            _app.HookingManager.HookMethod(isNamed, HarmonyPatchPosition.Prefix, hook);
+            try
+            {
+                customer.Dynamify().IsNamed(name);
+            }
+            finally
+            {
+                _app.HookingManager.UnhookMethod(isNamed, hook);
+            }
+
+            Assert.That(hookedArg, Is.EqualTo(name).And.TypeOf<ulong>());
+            Assert.That(_app.Marshal.PtrToStringAnsi(name), Is.EqualTo("Alice Cohen"));
         }
 
         //

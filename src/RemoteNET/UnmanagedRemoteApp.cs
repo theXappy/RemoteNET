@@ -15,6 +15,8 @@ namespace RemoteNET
 {
     public class UnmanagedRemoteApp : RemoteApp
     {
+        private readonly RttiTypesResolver _typesResolver = new();
+        internal RttiTypesResolver TypesResolver => _typesResolver;
         private Action<string> _logger = (str) => { };// Console.WriteLine($"[{DateTime.Now.ToLongTimeString()}]{str}");
 
         private Process _procWithDiver;
@@ -97,7 +99,7 @@ namespace RemoteNET
             _logger($"[GetRemoteType] Enter with filter = {typeFullName}, Assembly = {assembly ?? "null"}");
 
             // Easy case: Trying to resolve from cache or from local assemblies
-            var resolver = RttiTypesResolver.Instance;
+            var resolver = _typesResolver;
             Type res = resolver.Resolve(assembly, typeFullName);
             if (res != null)
             {
@@ -129,7 +131,7 @@ namespace RemoteNET
 
 
             // Easy case: Trying to resolve from cache or from local assemblies
-            var resolver = RttiTypesResolver.Instance;
+            var resolver = _typesResolver;
             Type res = resolver.Resolve(methodTableAddress);
             if (res != null)
             {

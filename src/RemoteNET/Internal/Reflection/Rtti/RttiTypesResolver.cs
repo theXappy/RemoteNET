@@ -7,15 +7,10 @@ namespace RemoteNET.RttiReflection;
 
 /// <summary>
 /// Resolves local and remote types. Contains a cache so the same TypeFullName object is returned for different
-/// resolutions for the same remote type.
+/// resolutions for the same remote type. Every app has its own: addresses mean something else in every target.
 /// </summary>
 public class RttiTypesResolver
 {
-    // Since the resolver works with a cache that should be global we make the whole class a singleton
-    public static RttiTypesResolver Instance = new();
-
-    private RttiTypesResolver() { }
-
     private readonly Dictionary<Tuple<string, string>, Type> _cacheByNames = new();
     private readonly Dictionary<long, Type> _cacheByMethodTable = new();
 
