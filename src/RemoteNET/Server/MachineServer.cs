@@ -20,7 +20,8 @@ namespace RemoteNET.Server
 {
     /// <summary>
     /// Lets <see cref="RemoteMachine"/> on other computers list the processes of this one, and connect to them.
-    /// Divers keep listening on this computer only: their traffic goes through the server's own port.
+    /// A diver listens on this computer only, until a client asks for its process. From then on it also listens at
+    /// the address that the client reached this server at, and the client talks to it directly.
     /// </summary>
     public sealed class MachineServer : IDisposable
     {
@@ -28,7 +29,6 @@ namespace RemoteNET.Server
         private readonly TcpListener _listener;
         private readonly string _key;
         private readonly CancellationTokenSource _stop = new();
-        private readonly ConcurrentDictionary<string, TcpClient> _callbacks = new();
         private readonly ConcurrentDictionary<int, object> _attaching = new();
         private readonly ConcurrentDictionary<TcpClient, byte> _clients = new();
 
@@ -71,10 +71,10 @@ namespace RemoteNET.Server
 
         private void Serve(TcpClient client)
         {
-            bool handedOver = false;
             try
             {
                 string from = client.Client.RemoteEndPoint?.ToString();
+                IPAddress reachedAt = ((IPEndPoint)client.Client.LocalEndPoint).Address;
                 NetworkStream stream = Pipe.Prepare(client).GetStream();
                 bool trusted = false;
                 while (!_stop.IsCancellationRequested)
@@ -96,18 +96,8 @@ namespace RemoteNET.Server
                     {
                         switch (request.Url)
                         {
-                            case "/tunnel":
-                                Tunnel(client, stream, request);
-                                handedOver = true;
-                                return;
-                            case "/callbacks":
-                                Callbacks(client, stream, request);
-                                return;
-                            case "/callback":
-                                handedOver = Callback(client, stream, request);
-                                return;
                             default:
-                                Respond(stream, HttpStatusCode.OK, Answer(request, from));
+                                Respond(stream, HttpStatusCode.OK, Answer(request, from, reachedAt));
                                 break;
                         }
                     }
@@ -129,8 +119,7 @@ namespace RemoteNET.Server
             finally
             {
                 _clients.TryRemove(client, out _);
-                if (!handedOver)
-                    client.Dispose();
+                client.Dispose();
             }
         }
 
@@ -153,7 +142,7 @@ namespace RemoteNET.Server
             }
         }
 
-        private object Answer(HttpRequestSummary request, string from)
+        private object Answer(HttpRequestSummary request, string from, IPAddress reachedAt)
         {
             switch (request.Url)
             {
@@ -174,86 +163,26 @@ namespace RemoteNET.Server
                 case "/wait":
                 {
                     using Process process = Get(Id(request));
-                    return RemoteAppFactory.WaitForDiver(process, "127.0.0.1", PortOf(request), _stop.Token);
+                    int port = (ushort)process.Id + (request.QueryString.Get("native") == "1" ? 2 : 0);
+                    if (!RemoteAppFactory.WaitForDiver(process, "127.0.0.1", port, _stop.Token))
+                        return false;
+                    if (!reachedAt.Equals(IPAddress.Loopback))
+                    {
+                        using DiverCommunicator diver = new("127.0.0.1", port);
+                        diver.Listen(reachedAt);
+                    }
+                    return true;
                 }
                 default:
                     throw new ArgumentException($"This server doesn't know {request.Url}. It may be older than its client");
             }
         }
 
-        private static int PortOf(HttpRequestSummary request) => (ushort)Id(request) + (request.QueryString.Get("native") == "1" ? 2 : 0);
-
-        /// <summary>From here on, the connection belongs to a diver</summary>
-        private void Tunnel(TcpClient client, NetworkStream stream, HttpRequestSummary request)
-        {
-            using Process process = Get(Id(request));
-            int port = PortOf(request);
-            // Only divers, not any program that listens on this computer
-            if (DiverDiscovery.QueryStatus(process, "127.0.0.1", port) != DiverState.Alive)
-                throw new ConnectException(ConnectProblem.NoAnswer, "The diver doesn't answer");
-            TcpClient diver = new();
-            diver.Connect(IPAddress.Loopback, port);
-            Respond(stream, HttpStatusCode.OK, true);
-            _ = Pipe.Run(client, Pipe.Prepare(diver), _stop.Token);
-        }
-
-        /// <summary>
-        /// Opens a port for divers to call the client back. This connection tells the client about each call, and it
-        /// answers with a new connection to /callback. Lasts until the client closes it.
-        /// </summary>
-        private void Callbacks(TcpClient client, NetworkStream stream, HttpRequestSummary request)
-        {
-            TcpListener port = new(IPAddress.Loopback, 0);
-            port.Start();
-            try
-            {
-                Respond(stream, HttpStatusCode.OK, ((IPEndPoint)port.LocalEndpoint).Port);
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        while (true)
-                        {
-                            TcpClient diver = await port.AcceptTcpClientAsync(_stop.Token).ConfigureAwait(false);
-                            string id = Guid.NewGuid().ToString("N");
-                            _callbacks[id] = Pipe.Prepare(diver);
-                            Respond(stream, HttpStatusCode.OK, id);
-                            _ = Task.Delay(15_000).ContinueWith(_ =>
-                            {
-                                // The client never came
-                                if (_callbacks.TryRemove(id, out TcpClient left))
-                                    left.Dispose();
-                            });
-                        }
-                    }
-                    catch (Exception)
-                    {
-                        // Closed below, or the client is gone, which the read below notices
-                    }
-                });
-                // The client sends nothing more. This returns when it closes the connection
-                stream.ReadByte();
-            }
-            finally
-            {
-                port.Stop();
-            }
-        }
-
-        private bool Callback(TcpClient client, NetworkStream stream, HttpRequestSummary request)
-        {
-            if (!_callbacks.TryRemove(request.QueryString.Get("id") ?? "", out TcpClient diver))
-                throw new ArgumentException("This call is no longer waiting");
-            Respond(stream, HttpStatusCode.OK, true);
-            _ = Pipe.Run(client, diver, _stop.Token);
-            return true;
-        }
-
         public void Dispose()
         {
             _stop.Cancel();
             _listener.Stop();
-            foreach (TcpClient client in _clients.Keys.Concat(_callbacks.Values))
+            foreach (TcpClient client in _clients.Keys)
                 client.Dispose();
         }
     }

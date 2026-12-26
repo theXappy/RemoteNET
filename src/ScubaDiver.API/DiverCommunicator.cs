@@ -38,8 +38,7 @@ namespace ScubaDiver.API
         private object _httpClientLock = new object();
         private ConcurrentHttpClient? _httpClient;
         private int _timeout;
-        private readonly IDiverRoute _route;
-        private int _callbacksPort;
+        private IPAddress _localAddress;
 
         private static readonly AsyncLocal<CancellationToken> _cancellation = new();
 
@@ -69,32 +68,6 @@ namespace ScubaDiver.API
             _timeout = timeout;
         }
 
-        /// <summary>Talks to a diver on another machine</summary>
-        public DiverCommunicator(string hostname, int diverPort, IDiverRoute route) : this(hostname, diverPort)
-        {
-            _route = route;
-        }
-
-        /// <summary>Starts to listen for calls from the diver, and tells where it has to call</summary>
-        private void OpenCallbacks()
-        {
-            if (_route == null && !IsThisComputer(_hostname))
-                throw new NotSupportedException($"The diver at {_hostname} can't call back to this computer, so hooks and events don't work with a direct connection. Connect through rnet-server instead");
-            if (_listener.IsOpen)
-                return;
-            _listener.Open();
-            _callbacksPort = _route?.OpenCallbacks(_listener.Port) ?? _listener.Port;
-        }
-
-        private void CloseCallbacks()
-        {
-            _listener.Close();
-            _route?.CloseCallbacks();
-        }
-
-        private static bool IsThisComputer(string host) =>
-            host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || (IPAddress.TryParse(host, out IPAddress ip) && IPAddress.IsLoopback(ip));
-
         public DiverCommunicator(IPAddress ipa, int diverPort) : this(ipa.ToString(), diverPort) { }
         public DiverCommunicator(IPEndPoint ipe) : this(ipe.Address, ipe.Port) { }
 
@@ -106,12 +79,8 @@ namespace ScubaDiver.API
             {
                 if (_httpClient == null)
                 {
-                    TcpClient tcpClient = _route?.Connect() ?? new TcpClient();
-                    if (_route != null)
-                    {
-                        // Connected already
-                    }
-                    else if (IPAddress.TryParse(_hostname, out IPAddress? ip))
+                    TcpClient tcpClient = new TcpClient();
+                    if (IPAddress.TryParse(_hostname, out IPAddress? ip))
                     {
                         tcpClient.Connect(new IPEndPoint(ip, DiverPort));
                     }
@@ -120,6 +89,8 @@ namespace ScubaDiver.API
                         tcpClient.Connect(_hostname, DiverPort);
                     }
 
+                    IPAddress local = ((IPEndPoint)tcpClient.Client.LocalEndPoint).Address;
+                    _localAddress = local.IsIPv4MappedToIPv6 ? local.MapToIPv4() : local;
                     _httpClient = new ConcurrentHttpClient(tcpClient, _timeout);
                 }
             }
@@ -170,6 +141,19 @@ namespace ScubaDiver.API
         {
             string response = SendRequest(path, null, body == null ? null : JsonConvert.SerializeObject(body));
             return JsonConvert.DeserializeObject<TResponse>(response);
+        }
+
+        /// <summary>
+        /// Makes the diver listen at another address of its computer too, so that other computers can connect to it.
+        /// Whoever reaches it can run code in the target.
+        /// </summary>
+        public void Listen(IPAddress address) => SendRequest("listen", new() { ["address"] = address.ToString() });
+
+        /// <summary>Starts to listen for calls from the diver, at the address that our connection to it comes from</summary>
+        private void OpenCallbacks()
+        {
+            Init();
+            _listener.Open(_localAddress);
         }
 
         public bool KillDiver()
@@ -524,7 +508,7 @@ namespace ScubaDiver.API
                 ["address"] = targetAddr.ToString(),
                 ["event"] = eventName,
                 ["ip"] = _listener.IP.ToString(),
-                ["port"] = _callbacksPort.ToString()
+                ["port"] = _listener.Port.ToString()
             };
             body = SendRequest("event_subscribe", queryParams);
             EventRegistrationResults regRes = JsonConvert.DeserializeObject<EventRegistrationResults>(body);
@@ -545,7 +529,7 @@ namespace ScubaDiver.API
 
             if (!_listener.HasActiveHooks)
             {
-                CloseCallbacks();
+                _listener.Close();
             }
         }
 
@@ -556,7 +540,7 @@ namespace ScubaDiver.API
             FunctionHookRequest req = new()
             {
                 IP = _listener.IP.ToString(),
-                Port = _callbacksPort,
+                Port = _listener.Port,
                 TypeFullName = methodBase.DeclaringType.FullName,
                 MethodName = methodBase.Name,
                 HookPosition = pos.ToString(),
@@ -593,7 +577,7 @@ namespace ScubaDiver.API
 
             if (!_listener.HasActiveHooks)
             {
-                CloseCallbacks();
+                _listener.Close();
             }
         }
 
@@ -627,7 +611,6 @@ namespace ScubaDiver.API
 
         public void Dispose()
         {
-            _route?.CloseCallbacks();
             if (_httpClient != null)
             {
                 try
