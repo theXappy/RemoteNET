@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using RemoteNET.Access;
+using ScubaDiver.API.Exceptions;
 using ScubaDiver.API.Interactions;
 
 namespace RemoteNET.RegressionTests
