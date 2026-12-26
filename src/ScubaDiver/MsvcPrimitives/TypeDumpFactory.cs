@@ -25,7 +25,8 @@ namespace ScubaDiver
                 Methods = methods,
                 Constructors = constructors,
                 Fields = fields,
-                MethodTables = vftables
+                MethodTables = vftables,
+                BaseTypes = RttiBaseClasses.Of(typeInfo).Select(b => b.Name).ToList()
             };
             return recusiveTypeDump;
         }

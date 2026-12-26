@@ -9,6 +9,10 @@ namespace ScubaDiver.API.Interactions.Callbacks
         public int Port { get; set; }
         public string MethodName { get; set; }
         public string TypeFullName { get; set; }
+        /// <summary>
+        /// Optional, native targets only: the mangled name. Picks the exact function, whatever its parameters.
+        /// </summary>
+        public string DecoratedName { get; set; }
         public List<string> ParametersTypeFullNames { get; set; }
 
         public string HookPosition { get; set; } // FFS: "Pre" or "Post"

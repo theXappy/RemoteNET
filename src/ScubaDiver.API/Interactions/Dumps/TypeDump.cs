@@ -252,6 +252,8 @@ namespace ScubaDiver.API.Interactions.Dumps
 
         public string ParentFullTypeName { get; set; }
         public string ParentAssembly { get; set; }
+        /// <summary>Native types only: names of all base classes, nearest first</summary>
+        public List<string> BaseTypes { get; set; }
 
         public List<TypeMethodTable> MethodTables { get; set; }
         public List<TypeMethod> Methods { get; set; }

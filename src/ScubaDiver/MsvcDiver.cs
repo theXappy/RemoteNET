@@ -14,6 +14,7 @@ using System.Linq;
 using System.Net;
 using System.Reflection.Metadata;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -186,6 +187,8 @@ namespace ScubaDiver
 
             // Find all methods with the requested name
             IEnumerable<MsvcMethod> overloads = targetType.GetMethods().Where(method => method.Name == methodName);
+            if (!string.IsNullOrEmpty(request.DecoratedName))
+                overloads = targetType.GetMethods().Where(method => method.UndecoratedFunc.DecoratedName == request.DecoratedName);
             IEnumerable<UndecoratedFunction> overloadsUndecFuncs = overloads.Select(func => func.UndecoratedFunc);
             // Find the specific overload with the right argument types
             UndecoratedFunction methodToHook = overloadsUndecFuncs.SingleOrDefault(method =>
@@ -201,7 +204,8 @@ namespace ScubaDiver
                     // Skip "this" pointer
                     actualArgs = actualArgs.Skip(1).ToArray();
                 }
-                return actualArgs.SequenceEqual(request.ParametersTypeFullNames, TypesComparer);
+                return !string.IsNullOrEmpty(request.DecoratedName) ||
+                       actualArgs.SequenceEqual(request.ParametersTypeFullNames, TypesComparer);
             });
 
             if (methodToHook == null)
@@ -617,6 +621,8 @@ namespace ScubaDiver
             // Need to figure target type.
             ParseFullTypeName(request.TypeFullName, out string rawAssemblyFilter, out string rawTypeFilter);
             MsvcTypeStub msvcTypeStub = _typesManager.GetType(rawAssemblyFilter, rawTypeFilter);
+            if (msvcTypeStub == null)
+                return QuickError($"Couldn't find type {request.TypeFullName}");
             MsvcType msvcType = msvcTypeStub.Upgrade();
             // Check if we have this objects in our pinned pool
             // TODO: Pull from freezer?
@@ -662,6 +668,8 @@ namespace ScubaDiver
                                   $"Pass the mangled (decorated) name instead to pick one. Candidates: {candidates}");
             }
             UndecoratedFunction method = overloads.Single().UndecoratedFunc;
+            if (ReturnsClassByValue(method.DecoratedName))
+                return QuickError($"{request.MethodName} returns a class by value ({method.RetType}), which can't be called from outside yet");
 
 
             // Verify that the method's static nature matches our call type
@@ -713,10 +721,14 @@ namespace ScubaDiver
             // Turn target method into an invoke-able delegate
             //
 
-            // TODO: What about doubles/floats return vaslues?
-            Type retType = method.RetType.Equals("void", StringComparison.OrdinalIgnoreCase)
-                ? typeof(void)
-                : typeof(nuint);
+            // Floating point values are returned in another register than all others
+            Type retType = method.RetType.ToLowerInvariant() switch
+            {
+                "void" => typeof(void),
+                "float" => typeof(float),
+                "double" => typeof(double),
+                _ => typeof(nuint)
+            };
             int floatsBitmap = NativeDelegatesFactory.GetFloatsBitmap(method.ArgTypes, p => p == "float" || p == "double");
             var delegateType = NativeDelegatesFactory.GetDelegateType(retType, method.NumArgs.Value, floatsBitmap);
             var methodPtr = Marshal.GetDelegateForFunctionPointer(new IntPtr((long)targetMethod.Address), delegateType);
@@ -781,7 +793,12 @@ namespace ScubaDiver
             try
             {
                 object resultsObj = methodPtr.DynamicInvoke(invocationArgs);
-                if (resultsObj is double)
+                if (resultsObj is float)
+                {
+                    resultsDouble = (float)resultsObj;
+                    resIsDouble = true;
+                }
+                else if (resultsObj is double)
                 {
                     resultsDouble = (double)resultsObj;
                     resIsDouble = true;
@@ -837,7 +854,11 @@ namespace ScubaDiver
             // Need to return the results. If it's primitive we'll encode it
             // If it's non-primitive we pin it and send the address.
             ObjectOrRemoteAddress returnValue;
-            if (returnTypeDump == null || resultsNuint is null or 0)
+            if (resIsDouble)
+            {
+                returnValue = ObjectOrRemoteAddress.FromObj(resultsDouble);
+            }
+            else if (returnTypeDump == null || resultsNuint is null or 0)
             {
                 if (returnTypeDump != null || resultsNuint == null)
                 {
@@ -922,9 +943,20 @@ namespace ScubaDiver
             return QuickError("Not Implemented");
         }
 
+        /// <summary>
+        /// Such functions get a hidden argument: where to put the result. "?A" followed by V, U or T (class, struct,
+        /// union) in the place of the return type is how MSVC mangles them. Pointers and references look different.
+        /// </summary>
+        private static bool ReturnsClassByValue(string mangledName) =>
+            mangledName != null && Regex.IsMatch(mangledName, @"@@[A-Z]{2,4}\?[A-D][VUT]");
+
         protected override string MakeUnpinResponse(ScubaDiverMessage arg)
         {
-            return QuickError("Not Implemented");
+            if (!ulong.TryParse(arg.QueryString.Get("address"), out ulong address))
+                return QuickError("Missing parameter 'address'");
+            // An object its owner already deleted stays in memory: running its destructor now, long after its owner is
+            // gone, is more dangerous than leaking it.
+            return _freezer.Unpin(address) ? "{\"status\":\"OK\"}" : QuickError("Object at given address wasn't pinned");
         }
 
         protected override string MakeRegisterCustomFunctionResponse(ScubaDiverMessage arg)
