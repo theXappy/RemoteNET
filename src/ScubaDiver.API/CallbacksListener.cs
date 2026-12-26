@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -10,6 +9,7 @@ using System.Threading.Tasks;
 using ScubaDiver.API.Hooking;
 using ScubaDiver.API.Interactions;
 using ScubaDiver.API.Interactions.Callbacks;
+using ScubaDiver.API.Protocol.SimpleHttp;
 using ScubaDiver.API.Utils;
 using static ScubaDiver.API.DiverCommunicator;
 
@@ -20,12 +20,10 @@ namespace ScubaDiver.API
     /// </summary>
     public class CallbacksListener
     {
-        private HttpListener _listener = null;
-        Task _listenTask = null;
-        CancellationTokenSource _src = null;
+        private TcpListener _listener = null;
 
-        public IPAddress IP { get; set; }
-        public int Port { get; set; }
+        public IPAddress IP { get; private set; }
+        public int Port { get; private set; }
         readonly object _withErrors = NewtonsoftProxy.JsonSerializerSettingsWithErrors;
         private readonly Dictionary<int, LocalEventCallback> _tokensToEventHandlers = new();
         private readonly Dictionary<LocalEventCallback, int> _eventHandlersToToken = new();
@@ -38,174 +36,89 @@ namespace ScubaDiver.API
         public CallbacksListener(DiverCommunicator communicator)
         {
             _communicator = communicator;
-            // Generate a random port with a temporary TcpListener
-            int GetRandomUnusedPort()
-            {
-                // Any other address makes Windows Firewall ask the user
-                var listener = new TcpListener(IPAddress.Loopback, 0);
-                listener.Start();
-                var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                listener.Stop();
-                return port;
-            }
-
-            Port = GetRandomUnusedPort();
-            IP = IPAddress.Parse("127.0.0.1");
         }
 
         public bool IsOpen { get; private set; }
         public bool HasActiveHooks => _tokensToEventHandlers.Count > 0 || _tokensToHookCallbacks.Count > 0;
 
-        public void Open()
+        public void Open(IPAddress address)
         {
-            if (!IsOpen)
-            {
-                // Need to create HTTP listener and send the Diver it's info
-                _listener = new HttpListener();
-                string listeningUrl = $"http://{IP}:{Port}/";
-                _listener.Prefixes.Add(listeningUrl);
-                _listener.Start();
-                _src = new CancellationTokenSource();
-                _listenTask = Task.Factory.StartNew(() => Dispatcher(_listener), _src.Token, TaskCreationOptions.AttachedToParent, TaskScheduler.Default);
-                IsOpen = true;
-            }
+            if (IsOpen)
+                return;
+            _listener = new TcpListener(address, 0);
+            _listener.Start();
+            (IP, Port) = (address, ((IPEndPoint)_listener.LocalEndpoint).Port);
+            TcpListener listener = _listener;
+            Task.Factory.StartNew(() => Accept(listener), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            IsOpen = true;
         }
 
         public void Close()
         {
             if (IsOpen)
             {
-                _src.Cancel();
+                IsOpen = false;
+                _listener.Stop();
+            }
+        }
+
+        private void Accept(TcpListener listener)
+        {
+            while (true)
+            {
+                TcpClient diver;
                 try
                 {
-                    _listenTask.Wait();
+                    diver = listener.AcceptTcpClient();
                 }
-                catch { }
-                _listener.Close();
-                _src = null;
-                _listener = null;
-                _listenTask = null;
-
-                IsOpen = false;
-            }
-        }
-
-        private void Dispatcher(HttpListener listener)
-        {
-            while (_src != null && !_src.IsCancellationRequested)
-            {
-                void ListenerCallback(IAsyncResult result)
+                catch (Exception) when (!IsOpen || listener != _listener)
                 {
-                    HttpListener listener = (HttpListener)result.AsyncState;
-                    HttpListenerContext context;
-                    try
-                    {
-                        context = listener.EndGetContext(result);
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        return;
-                    }
-                    catch (System.Net.HttpListenerException)
-                    {
-                        // Sometimes happen at teardown. Maybe there's a race condition here and waiting on something
-                        // can prevent this but I don't really care
-                        return;
-                    }
-
-                    try
-                    {
-                        HandleDispatchedRequest(context);
-                    }
-                    catch (Exception e)
-                    {
-                        Console.WriteLine("[CallbacksListener] Error when process outoing request! Exception:");
-                        Console.WriteLine(e);
-                    }
+                    return; // Closed
                 }
-                IAsyncResult asyncOperation = listener.BeginGetContext(ListenerCallback, listener);
-
-                while (true)
+                catch (SocketException)
                 {
-                    if (asyncOperation.AsyncWaitHandle.WaitOne(TimeSpan.FromMilliseconds(100)))
-                    {
-                        // Async operation started! We can mov on to next request
-                        break;
-                    }
-                    else
-                    {
-                        // Async event still awaiting new HTTP requests... It's a good time to check
-                        // if we were signaled to die
-                        if (_src.Token.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(100)))
-                        {
-                            // Time to die.
-                            // Leaving the inner loop will get us to the outter loop where _src is checked (again)
-                            // and then it that loop will stop as well.
-                            break;
-                        }
-                        else
-                        {
-                            // No singal of die command. We can continue waiting
-                            continue;
-                        }
-                    }
+                    continue; // That one call was given up
+                }
+                Task.Run(() => Answer(diver));
+            }
+        }
+
+        private void Answer(TcpClient diver)
+        {
+            using (diver)
+            {
+                try
+                {
+                    HttpRequestSummary request = SimpleHttpProtocolParser.ReadRequest(diver.GetStream(), CancellationToken.None);
+                    string body = HandleRequest(request);
+                    SimpleHttpProtocolParser.WriteResponse(diver.GetStream(), HttpResponseSummary.FromJson(HttpStatusCode.OK, body));
+                }
+                catch (Exception e)
+                {
+                    Console.WriteLine("[CallbacksListener] Error when processing a call from the diver! Exception:");
+                    Console.WriteLine(e);
                 }
             }
         }
 
-        private void HandleDispatchedRequest(HttpListenerContext context)
+        private string HandleRequest(HttpRequestSummary request)
         {
-            HttpListenerRequest request = context.Request;
-
-            var response = context.Response;
-            string body = null;
-            if (request.Url.AbsolutePath == "/ping")
+            switch (request.Url)
             {
-                string pongRes = "{\"status\":\"pong\"}";
-                byte[] pongResBytes = System.Text.Encoding.UTF8.GetBytes(pongRes);
-                // Get a response stream and write the response to it.
-                response.ContentLength64 = pongResBytes.Length;
-                response.ContentType = "application/json";
-                Stream outputStream = response.OutputStream;
-                outputStream.Write(pongResBytes, 0, pongResBytes.Length);
-                // You must close the output stream.
-                outputStream.Close();
-                return;
+                case "/ping":
+                    return "{\"status\":\"pong\"}";
+                case "/invoke_callback":
+                    return HandleEventCallback(request.BodyString);
+                case "/invoke_hook_callback":
+                    return HandleHookCallback(request.BodyString);
+                default:
+                    Console.WriteLine($"[WARN] Diver tried to trigger an unexpected path: {request.Url}");
+                    return JsonConvert.SerializeObject(new DiverError("Unknown path in URL", String.Empty));
             }
-            if (request.Url.AbsolutePath == "/invoke_callback")
-            {
-                body = HandleEventCallback(request);
-            }
-            else if (request.Url.AbsolutePath == "/invoke_hook_callback")
-            {
-                body = HandleHookCallback(request);
-            }
-            else
-            {
-                Console.WriteLine($"[WARN] Diver tried to trigger an unexpected path: {request.Url.AbsolutePath}");
-                // TODO: I'm not sure the usage of 'DiverError' here is good. It's sent from the Communicator's side
-                // to the Diver's side...
-                DiverError errResults = new("Unknown path in URL", String.Empty);
-                body = JsonConvert.SerializeObject(errResults);
-            }
-
-            byte[] buffer = System.Text.Encoding.UTF8.GetBytes(body);
-            // Get a response stream and write the response to it.
-            response.ContentLength64 = buffer.Length;
-            response.ContentType = "application/json";
-            Stream output = response.OutputStream;
-            output.Write(buffer, 0, buffer.Length);
-            // You must close the output stream.
-            output.Close();
         }
 
-        private string HandleEventCallback(HttpListenerRequest request)
+        private string HandleEventCallback(string body)
         {
-            string body;
-            using (StreamReader sr = new(request.InputStream))
-            {
-                body = sr.ReadToEnd();
-            }
             CallbackInvocationRequest res = JsonConvert.DeserializeObject<CallbackInvocationRequest>(body, _withErrors);
             if (_tokensToEventHandlers.TryGetValue(res.Token, out LocalEventCallback callbackFunction))
             {
@@ -234,13 +147,8 @@ namespace ScubaDiver.API
             return body;
         }
 
-        private string HandleHookCallback(HttpListenerRequest httpRequest)
+        private string HandleHookCallback(string body)
         {
-            string body;
-            using (StreamReader sr = new(httpRequest.InputStream))
-            {
-                body = sr.ReadToEnd();
-            }
             CallbackInvocationRequest invokeRequest = JsonConvert.DeserializeObject<CallbackInvocationRequest>(body, _withErrors);
             if (_tokensToHookCallbacks.TryGetValue(invokeRequest.Token, out var hookAndMethod))
             {
