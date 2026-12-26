@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using RemoteNET.Access;
+using RemoteNET.Internal.Extensions;
 using ScubaDiver.API.Exceptions;
 using ScubaDiver.API.Interactions;
 
@@ -243,6 +244,12 @@ namespace RemoteNET.RegressionTests
             ValueInfo target = Find("Shop::Product").Single(p => p.Address == keyboard);
             Assert.That(Int(Native.Call(target, "GetId")), Is.EqualTo(777));
             Session.Memory.Write(keyboard + (ulong)offset, BitConverter.GetBytes(101));
+        }
+
+        [Test]
+        public void StaysNativeWithADotNetRuntimeInside()
+        {
+            Assert.That(Target.Process.GetSupportedTargetFramework(), Is.EqualTo("native"));
         }
 
         [Test]
