@@ -12,6 +12,8 @@ The target app doesn't need to be explicitly compiled (or consent) to support it
 ✅ .NET Framework 4.5/4.6/4.7/4.8 (incl. subversions)  
 ✅ MSVC-compiled C++ (experimental)  
 
+Known limitation: objects in 32-bit C++ targets aren't found.
+
 ## Including the library in your project
 There are 2 ways to get the library:
 

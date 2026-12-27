@@ -166,13 +166,15 @@ namespace RemoteNET.Access
             return false;
         }
 
-        private static Process RunStrategy(Process target, ushort diverPort, ConnectionConfig config)
+        internal static Process RunStrategy(Process target, ushort diverPort, ConnectionConfig config, IProgress<string> progress = null)
         {
             // Determine if we are dealing with .NET Framework vs .NET Core
             string targetDotNetVer = target.GetSupportedTargetFramework();
 
             // Get different injection kit (for .NET Framework vs .NET Core & x86 vs x64)
+            progress?.Report("Preparing the diver");
             InjectionToolKit kit = InjectionToolKit.GetKit(target, targetDotNetVer);
+            progress?.Report("Injecting the diver");
 
             switch (config.Strategy)
             {
