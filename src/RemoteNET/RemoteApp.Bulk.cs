@@ -91,6 +91,7 @@ public abstract partial class RemoteApp
     /// Calls a method by its name, without getting its type first. The target chooses the overload and converts the
     /// arguments to what it takes.
     /// </summary>
+    /// <param name="method">Its name. On native targets, a mangled name also works</param>
     /// <param name="parameterTypes">Full names, to choose between overloads (.NET targets)</param>
     /// <param name="onUiThread">Run on the UI thread of the target (WPF and WinForms)</param>
     public InvocationResults Invoke(RemoteObject target, string method, IEnumerable<object> args = null, IEnumerable<string> parameterTypes = null, bool onUiThread = false)

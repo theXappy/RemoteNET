@@ -256,6 +256,49 @@ namespace RemoteNET.RegressionTests
         protected override string TargetName => "MsvcShop";
         private UnmanagedRemoteApp Native => Session.Native;
 
+        /// <summary>An int leaves the upper half of the register undefined</summary>
+        private static int Int(InvocationResults results) => (int)(ulong)(UIntPtr)Plain(results)!;
+
+        private IReadOnlyList<RemoteObject> Find(string type) => Native.GetRemoteObjects("MsvcShop*!" + type);
+
+        private ulong AddressOf(string type, int index) => Target.StdoutLines.Select(l => l.Trim().Split(' '))
+            .Where(p => p.Length == 3 && p[0] == "OBJ" && p[1] == type).Select(p => Convert.ToUInt64(p[2], 16)).ElementAt(index);
+
+        [Test]
+        public void FindsExactlyTheLiveObjects()
+        {
+            Assert.That(Find("Shop::Customer").Select(o => o.RemoteToken), Is.EquivalentTo(Enumerable.Range(0, 3).Select(i => AddressOf("Shop::Customer", i))));
+            Assert.That(Find("Shop::DigitalProduct"), Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public void CallsReturnIntegersDoublesPointersAndText()
+        {
+            RemoteObject keyboard = Find("Shop::Product").Single(p => p.RemoteToken == AddressOf("Shop::Product", 0));
+            Assert.That(Int(Native.Invoke(keyboard, "GetStock")), Is.EqualTo(12));
+            Assert.That(Plain(Native.Invoke(keyboard, "PriceFor", new object[] { 2 })), Is.EqualTo(699.80).Within(0.001));
+
+            ObjectOrRemoteAddress kind = Native.Invoke(keyboard, "Kind").ReturnedObjectOrAddress!;
+            ulong text = kind.RemoteAddress != 0 ? kind.RemoteAddress : (ulong)(UIntPtr)Plain(kind)!;
+            Assert.That(Encoding.ASCII.GetString(Session.Memory.Read(text, 7)), Is.EqualTo("Product"));
+
+            RemoteObject invoice = Find("Shop::Billing::Invoice").Single(p => p.RemoteToken == AddressOf("Shop::Billing::Invoice", 0));
+            Assert.That(Native.Invoke(invoice, "GetCustomer").ReturnedObjectOrAddress!.RemoteAddress, Is.EqualTo(AddressOf("Shop::Customer", 0)));
+            Assert.That(Plain(Native.Invoke(invoice, "GetAmount")), Is.EqualTo(608.90).Within(0.001));
+        }
+
+        [Test]
+        public void ReadsAndWritesMemory()
+        {
+            ulong keyboard = AddressOf("Shop::Product", 0);
+            byte[] bytes = Session.Memory.Read(keyboard, 0x60);
+            int offset = Enumerable.Range(0, bytes.Length / 4).Select(i => i * 4).First(o => BitConverter.ToInt32(bytes, o) == 101);
+            Session.Memory.Write(keyboard + (ulong)offset, BitConverter.GetBytes(777));
+            RemoteObject target = Find("Shop::Product").Single(p => p.RemoteToken == keyboard);
+            Assert.That(Int(Native.Invoke(target, "GetId")), Is.EqualTo(777));
+            Session.Memory.Write(keyboard + (ulong)offset, BitConverter.GetBytes(101));
+        }
+
         [Test]
         public void StaysNativeWithADotNetRuntimeInside()
         {
@@ -266,6 +309,14 @@ namespace RemoteNET.RegressionTests
         public void ListsBaseClasses()
         {
             Assert.That(Native.Communicator.DumpType("Shop::DigitalProduct", "MsvcShop.exe").BaseTypes, Is.EqualTo(new[] { "Shop::Product", "Shop::Entity" }));
+        }
+
+        [Test]
+        public void RefusesFunctionsThatReturnAClassByValue()
+        {
+            RemoteObject keyboard = Find("Shop::Product").First();
+            Assert.That(() => Native.Invoke(keyboard, "Describe"), Throws.TypeOf<RemoteException>());
+            Assert.That(Target.Process.HasExited, Is.False);
         }
     }
 }
