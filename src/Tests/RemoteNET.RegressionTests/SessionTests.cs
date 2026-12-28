@@ -59,7 +59,7 @@ namespace RemoteNET.RegressionTests
     public abstract class ManagedSessionTests : SessionFixture
     {
         private const string Ns = "RemoteNET.RegressionTargets.Shop";
-        private RemoteInspector Net => Session.Managed;
+        private ManagedRemoteApp Net => Session.Managed;
     }
 
     [TestFixture, Category("Regression"), Category("Net10")]
@@ -78,7 +78,7 @@ namespace RemoteNET.RegressionTests
     public class MsvcSessionTests : SessionFixture
     {
         protected override string TargetName => "MsvcShop";
-        private RemoteInspector Native => Session.Native;
+        private UnmanagedRemoteApp Native => Session.Native;
 
         [Test]
         public void StaysNativeWithADotNetRuntimeInside()
@@ -89,7 +89,7 @@ namespace RemoteNET.RegressionTests
         [Test]
         public void ListsBaseClasses()
         {
-            Assert.That(Native.GetType("Shop::DigitalProduct", "MsvcShop.exe").BaseTypes, Is.EqualTo(new[] { "Shop::Product", "Shop::Entity" }));
+            Assert.That(Native.Communicator.DumpType("Shop::DigitalProduct", "MsvcShop.exe").BaseTypes, Is.EqualTo(new[] { "Shop::Product", "Shop::Entity" }));
         }
     }
 }

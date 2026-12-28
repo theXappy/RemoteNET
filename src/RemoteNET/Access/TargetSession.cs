@@ -1,8 +1,10 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 using ScubaDiver.API.Exceptions;
+using ScubaDiver.API.Interactions;
 
 namespace RemoteNET.Access
 {
@@ -49,16 +51,19 @@ namespace RemoteNET.Access
         public string TargetFramework => _target.Runtime;
         public bool IsNativeTarget => _target.IsNative;
         /// <summary>The .NET side. On native targets this only shows the diver's own runtime</summary>
-        public RemoteInspector Managed { get; private set; }
+        public ManagedRemoteApp Managed { get; private set; }
         /// <summary>The native side. Null when the target's .NET version is too old for it</summary>
-        public RemoteInspector Native { get; private set; }
-        public RemoteInspector Main => IsNativeTarget ? Native : Managed;
+        public UnmanagedRemoteApp Native { get; private set; }
+        public RemoteApp Main => IsNativeTarget ? Native : Managed;
         public IProcessMemory Memory { get; }
 
         /// <summary>Raised once, when the target ends or its diver stops answering</summary>
         public event Action<string> Lost;
 
         private protected TargetSession(AttachedProcessMessage target, IProcessMemory memory) => (_target, Memory) = (target, memory);
+
+        /// <summary>Null when the target runs on another computer</summary>
+        private protected virtual Process LocalProcess => null;
 
         private protected abstract bool HasEnded();
 
@@ -84,8 +89,10 @@ namespace RemoteNET.Access
         private void OpenBothSides(IProgress<string> progress, CancellationToken cancellation)
         {
             progress?.Report("Waiting for the diver");
-            string sessionId = Guid.NewGuid().ToString("N");
-            Managed = Open(false, sessionId, cancellation);
+            RemoteAppsHub hub = new();
+            DiverCommunicator managed = Open(false, cancellation, out HelloResponse hello);
+            if (managed != null)
+                hub[RuntimeType.Managed] = Managed = new ManagedRemoteApp(LocalProcess, managed, hub);
             if (Managed == null)
             {
                 bool ended = HasEnded();
@@ -94,24 +101,30 @@ namespace RemoteNET.Access
             }
 
             progress?.Report("Loading the native side");
-            if (IsNativeTarget || HasNativeDiver(Managed))
-                Native = Open(true, sessionId, cancellation);
+            if (IsNativeTarget || HasNativeDiver(hello))
+            {
+                DiverCommunicator native = Open(true, cancellation, out _);
+                if (native != null)
+                    hub[RuntimeType.Unmanaged] = Native = new UnmanagedRemoteApp(LocalProcess, native, hub);
+            }
             if (IsNativeTarget && Native == null)
                 throw new ConnectException(ConnectProblem.NoAnswer, "The native side of the diver didn't answer in time");
             _keepAlive = new Timer(_ => KeepAlive(), null, 5000, 5000);
         }
 
-        private static bool HasNativeDiver(RemoteInspector managed) =>
-            Version.TryParse(managed.Hello.RuntimeVersion, out Version version) && version.Major >= 6;
+        private static bool HasNativeDiver(HelloResponse managed) =>
+            Version.TryParse(managed.RuntimeVersion, out Version version) && version.Major >= 6;
 
-        private RemoteInspector Open(bool native, string sessionId, CancellationToken cancellation)
+        private DiverCommunicator Open(bool native, CancellationToken cancellation, out HelloResponse hello)
         {
+            hello = null;
             DiverCommunicator communicator = OpenDiver(native, cancellation);
             if (communicator == null)
                 return null;
             try
             {
-                return new RemoteInspector(communicator, sessionId);
+                hello = communicator.Request<HelloResponse>("hello");
+                return communicator;
             }
             catch (RemoteException ex)
             {
@@ -125,8 +138,8 @@ namespace RemoteNET.Access
         {
             try
             {
-                Managed.Ping();
-                Native?.Ping();
+                Managed.KeepAlive();
+                Native?.KeepAlive();
             }
             catch (Exception) when (_disposed != 0)
             {
