@@ -116,7 +116,7 @@ namespace ScubaDiver
 
         #region Values
 
-        private ObjectOrRemoteAddress Describe(object value)
+        protected override ObjectOrRemoteAddress Describe(object value)
         {
             if (value == null)
                 return ObjectOrRemoteAddress.Null;
@@ -125,6 +125,8 @@ namespace ScubaDiver
                 return DescribePrimitive(value);
             if (type.IsEnum)
                 return new ObjectOrRemoteAddress { Type = type.FullName, Assembly = type.Assembly.GetName().Name, EncodedObject = value.ToString() };
+            if (type == typeof(HarmonyWrapper.DummyParameterReplacement))
+                return new ObjectOrRemoteAddress { Type = "ref struct", Error = "This can't be read" };
             return DescribeObject(value);
         }
 
@@ -429,7 +431,7 @@ namespace ScubaDiver
                 }
             };
             object result = request.OnUiThread
-                ? RunOnUiThread(instance, call)
+                ? RunOnUiThread(instance, () => RunAsCaller(request.Session, call))
                 : call();
 
             if (method is MethodInfo info && info.ReturnType == typeof(void))
@@ -550,6 +552,15 @@ namespace ScubaDiver
                 throw new TargetInvocationException(error);
             return result;
         }
+
+        #endregion
+
+        #region Hooks
+
+        protected override ulong AddressForHook(ObjectOrRemoteAddress instance) =>
+            instance == null || instance.IsNull ? 0 : _freezer.Pin(ToObject(instance, null));
+
+        protected override bool CanHookReturn(ObserveTarget method) => method.MethodName != ".ctor";
 
         #endregion
     }

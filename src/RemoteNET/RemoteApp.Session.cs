@@ -20,7 +20,8 @@ public abstract partial class RemoteApp
     private bool _disposed;
     private Timer _keepAlive;
 
-    private string SessionId { get; } = Guid.NewGuid().ToString("N");
+    /// <summary>Compare with <see cref="CallRecord.CausedBy"/> to recognize calls that this app made itself</summary>
+    public string SessionId { get; } = Guid.NewGuid().ToString("N");
 
     internal T Send<T>(string path, SessionRequest request) where T : class
     {

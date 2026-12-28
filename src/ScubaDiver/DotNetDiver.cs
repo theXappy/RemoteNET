@@ -1059,7 +1059,7 @@ namespace ScubaDiver
             if (request.Target != null)
             {
                 SessionOf(request);
-                return JsonConvert.SerializeObject(Call(request));
+                return JsonConvert.SerializeObject(RunAsCaller(request.Session, () => Call(request)));
             }
 
             // Need to figure target instance and the target type.

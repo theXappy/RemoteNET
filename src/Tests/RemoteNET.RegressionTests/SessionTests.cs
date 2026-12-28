@@ -47,6 +47,14 @@ namespace RemoteNET.RegressionTests
         protected static object? Plain(ObjectOrRemoteAddress value) => value.IsNull ? null : PrimitivesEncoder.Decode(value);
         protected static object? Plain(InvocationResults results) => Plain(results.ReturnedObjectOrAddress!);
 
+        protected static List<CallRecord> Collect(RemoteApp side, int count)
+        {
+            List<CallRecord> calls = new();
+            for (int i = 0; i < 20 && calls.Count < count; i++)
+                calls.AddRange(side.HookingManager.ReadCalls(waitMs: 200).Calls);
+            return calls;
+        }
+
         [Test]
         public void ListensOnThisComputerOnly()
         {
@@ -86,6 +94,9 @@ namespace RemoteNET.RegressionTests
 
         private RemoteObject Call(RemoteObject target, string method, params object[] args) =>
             Net.GetRemoteObject(Net.Invoke(target, method, args).ReturnedObjectOrAddress!);
+
+        private ObserveTarget Method(string type, string name, params string[] parameters) =>
+            new() { TypeFullName = $"{Ns}.{type}", MethodName = name, ParametersTypeFullNames = parameters.ToList() };
 
         [Test]
         public void FindsObjectsAndCounts()
@@ -179,6 +190,42 @@ namespace RemoteNET.RegressionTests
             RemoteObject created = Net.GetRemoteObject(Net.InvokeStatic($"{Ns}.Product", null, ".ctor", new object[] { "T-1", "Test", 5m, 7 }).ReturnedObjectOrAddress!);
             Net.InvokeStatic("System.GC", null, "Collect");
             Assert.That(Read(created, "Stock"), Is.EqualTo(7), "A result must stay alive until it is released");
+        }
+
+        [Test]
+        public void ObservesCallsWithArgumentsResultAndTiming()
+        {
+            RemoteObject service = Net.GetRemoteObjects($"{Ns}.ShopService").Single();
+            var results = Net.HookingManager.RecordCalls(new ObserveRequest
+            {
+                Methods = { Method("ShopService", "FindProduct", "System.String"), Method("Order", "Total", "System.Decimal"), Method("Order", "Nope") }
+            });
+            Assert.That(results[0].Error, Is.Null);
+            Assert.That(results[2].Error, Is.Not.Null);
+            try
+            {
+                Net.Invoke(service, "Restock", new object[] { "MS-002", 0 });
+                CallRecord call = Collect(Net, 1).Single();
+                Assert.That(call.Token, Is.EqualTo(results[0].Token));
+                Assert.That(Plain(call.Args[0]), Is.EqualTo("MS-002"));
+                Assert.That(call.Returned, Is.True);
+                Assert.That(Read(Net.GetRemoteObject(call.Result), "Title"), Is.EqualTo("Wireless Mouse"));
+                Assert.That(call.DurationUs, Is.GreaterThanOrEqualTo(0));
+                Assert.That(call.CausedBy, Is.EqualTo(Net.SessionId));
+            }
+            finally
+            {
+                Net.HookingManager.Remove(results.Where(r => r.Error == null).Select(r => r.Token).ToArray());
+            }
+            int[] twice = Enumerable.Range(0, 2).Select(_ => Net.HookingManager.RecordCalls(new ObserveRequest { Methods = { Method("ShopService", "FindProduct", "System.String") } }).Single().Token).ToArray();
+            Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
+            List<CallRecord> both = Collect(Net, 2);
+            Net.HookingManager.Remove(twice);
+            Assert.That(both.Select(c => c.Token), Is.EquivalentTo(twice));
+            Assert.That(both.Select(c => c.Returned && c.Depth == 0 && c.DurationUs >= 0), Is.All.True);
+
+            Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
+            Assert.That(Net.HookingManager.ReadCalls(waitMs: 300).Calls, Is.Empty, "Unhooked methods must not be recorded");
         }
 
         [Test]

@@ -30,6 +30,8 @@ namespace ScubaDiver.API
         public string NativeType { get; set; }
         /// <summary>Set when a long string was cut. Holds the full length</summary>
         public int? FullLength { get; set; }
+        /// <summary>Why the value couldn't be read</summary>
+        public string Error { get; set; }
         public bool IsNull => IsRemoteAddress && RemoteAddress == 0 && Handle == 0;
 
         public static ObjectOrRemoteAddress FromObj(object o) =>
