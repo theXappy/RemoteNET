@@ -49,6 +49,8 @@ namespace ScubaDiver
                     End(session);
                 return Ok;
             });
+            Handle<FindObjectsRequest>("/find_objects", FindObjects);
+            Handle<ObjectsRequest>("/release", req => { Release(req); return Ok; });
 
             _sessionsTimer = new Timer(_ => EndAbandonedSessions(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         }
@@ -72,7 +74,11 @@ namespace ScubaDiver
         #region Differences between runtimes
 
         protected abstract string InspectionRuntimeName { get; }
+        protected virtual FindObjectsResponse FindObjects(FindObjectsRequest request) => throw NotForThisRuntime();
+        protected virtual void Release(ObjectsRequest request) => throw NotForThisRuntime();
         protected abstract void ReleaseAll(string session);
+
+        private NotSupportedException NotForThisRuntime() => new($"Not supported on {InspectionRuntimeName} targets");
 
         #endregion
 

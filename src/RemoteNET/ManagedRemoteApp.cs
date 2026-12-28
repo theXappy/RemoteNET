@@ -48,6 +48,28 @@ namespace RemoteNET
                 return remoteObject;
             }
 
+            /// <summary>Pins an object that we have a handle of</summary>
+            public ManagedRemoteObject Pin(ObjectOrRemoteAddress found)
+            {
+                lock (_lock)
+                {
+                    ObjectDump Dump() => _app._managedCommunicator.DumpObject(0, found.Type, true, null, found.Handle);
+                    ObjectDump dump = Dump();
+                    if (_pinnedAddressesToRemoteObjects.TryGetValue(dump.PinnedAddress, out var known))
+                    {
+                        if (known.TryGetTarget(out ManagedRemoteObject same))
+                            return same;
+                        // The finalizer of the previous proxy unpins this very object. Let it do so before we pin again
+                        GC.WaitForPendingFinalizers();
+                        dump = Dump();
+                    }
+                    TypeDump type = _app._managedCommunicator.DumpType(found.Type, found.Assembly);
+                    ManagedRemoteObject pinned = new(new RemoteObjectRef(dump, type, _app._managedCommunicator), _app);
+                    _pinnedAddressesToRemoteObjects[dump.PinnedAddress] = new WeakReference<ManagedRemoteObject>(pinned);
+                    return pinned;
+                }
+            }
+
             public ManagedRemoteObject GetRemoteObject(ulong address, string typeName, int? hashcode = null)
             {
                 ManagedRemoteObject ro;
@@ -215,6 +237,11 @@ namespace RemoteNET
         {
             return _remoteObjects.GetRemoteObject(remoteAddress, typeName, hashCode);
         }
+
+        public override RemoteObject GetRemoteObject(ObjectOrRemoteAddress oora) =>
+            oora.Handle != 0 ? new ManagedRemoteObject(oora, this) : base.GetRemoteObject(oora);
+
+        internal ManagedRemoteObject Pin(ObjectOrRemoteAddress found) => _remoteObjects.Pin(found);
 
         //
         // Inject assemblies

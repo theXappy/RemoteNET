@@ -22,6 +22,13 @@ public class UnmanagedRemoteObject : RemoteObject
     private readonly Dictionary<Delegate, DiverCommunicator.LocalEventCallback> _eventCallbacksAndProxies;
 
     public override ulong RemoteToken => _ref.Token;
+    public override string TypeFullName => _ref.RemoteObjectInfo.Type;
+    public override ObjectOrRemoteAddress ToOora() => ObjectOrRemoteAddress.FromToken(_ref.Token, TypeFullName);
+
+    // Native objects aren't found in bulk yet, so there is nothing to release
+    public override void Release()
+    {
+    }
 
     internal UnmanagedRemoteObject(RemoteObjectRef reference, RemoteApp remoteApp)
     {

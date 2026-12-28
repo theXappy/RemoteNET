@@ -258,7 +258,7 @@ namespace ScubaDiver.API
         }
 
 
-        public ObjectDump DumpObject(ulong address, string typeName, bool pinObject = false, int? hashcode = null)
+        public ObjectDump DumpObject(ulong address, string typeName, bool pinObject = false, int? hashcode = null, long handle = 0)
         {
             Dictionary<string, string> queryParams = new()
             {
@@ -272,6 +272,8 @@ namespace ScubaDiver.API
                 queryParams["hashcode"] = hashcode.Value.ToString();
                 queryParams["hashcode_fallback"] = "true";
             }
+            if (handle != 0)
+                queryParams["handle"] = handle.ToString();
             string body = SendRequest("object", queryParams);
             if (body.Contains("\"error\":"))
             {

@@ -177,6 +177,8 @@ namespace ScubaDiver
             {
                 case { IsNull: true }:
                     return null;
+                case { Handle: not 0 }:
+                    return _handles.Get(param.Handle);
                 case { IsType: true }:
                     return _unifiedAppDomain.ResolveType(param.Type, param.Assembly);
                 case { IsRemoteAddress: false }:
@@ -342,59 +344,53 @@ namespace ScubaDiver
                 RefreshRuntime();
                 lock (_clrMdLock)
                 {
-                    foreach (ClrObject clrObj in _runtime.Heap.EnumerateObjects())
+                    foreach (ClrObject clrObj in MatchingObjects(filter, includeDerived: false))
                     {
-                        if (clrObj.IsFree)
-                            continue;
+                        string objType = clrObj.Type.Name;
+                        ulong mt = clrObj.Type.MethodTable;
+                        int hashCode = 0;
 
-                        string objType = clrObj.Type?.Name ?? "Unknown";
-                        if (filter(objType))
+                        if (dumpHashcodes)
                         {
-                            ulong mt = clrObj.Type.MethodTable;
-                            int hashCode = 0;
-
-                            if (dumpHashcodes)
+                            object instance = null;
+                            try
                             {
-                                object instance = null;
-                                try
-                                {
-                                    instance = _converter.ConvertFromIntPtr(clrObj.Address, mt);
-                                }
-                                catch (Exception)
-                                {
-                                    // Exiting heap enumeration and signaling that this trial has failed.
-                                    anyErrors = true;
-                                    break;
-                                }
-
-                                // We got the object in our hands so we haven't spotted a GC collection or anything else scary
-                                // now getting the hashcode which is itself a challenge since 
-                                // objects might (very rudely) throw exceptions on this call.
-                                // I'm looking at you, System.Reflection.Emit.SignatureHelper
-                                //
-                                // We don't REALLY care if we don't get a has code. It just means those objects would
-                                // be a bit more hard to grab later.
-                                try
-                                {
-                                    hashCode = instance.GetHashCode();
-                                }
-                                catch
-                                {
-                                    // TODO: Maybe we need a boolean in HeapObject to indicate we couldn't get the hashcode...
-                                    hashCode = 0;
-                                }
+                                instance = _converter.ConvertFromIntPtr(clrObj.Address, mt);
+                            }
+                            catch (Exception)
+                            {
+                                // Exiting heap enumeration and signaling that this trial has failed.
+                                anyErrors = true;
+                                break;
                             }
 
-                            objects.Add(new HeapDump.HeapObject()
+                            // We got the object in our hands so we haven't spotted a GC collection or anything else scary
+                            // now getting the hashcode which is itself a challenge since 
+                            // objects might (very rudely) throw exceptions on this call.
+                            // I'm looking at you, System.Reflection.Emit.SignatureHelper
+                            //
+                            // We don't REALLY care if we don't get a has code. It just means those objects would
+                            // be a bit more hard to grab later.
+                            try
                             {
-                                Address = clrObj.Address,
-                                Type = objType,
-                                HashCode = hashCode,
-                                // No need to mask the Method Table in the .NET diver
-                                XoredMethodTable = clrObj.Type.MethodTable,
-                                XorMask = 0
-                            });
+                                hashCode = instance.GetHashCode();
+                            }
+                            catch
+                            {
+                                // TODO: Maybe we need a boolean in HeapObject to indicate we couldn't get the hashcode...
+                                hashCode = 0;
+                            }
                         }
+
+                        objects.Add(new HeapDump.HeapObject()
+                        {
+                            Address = clrObj.Address,
+                            Type = objType,
+                            HashCode = hashCode,
+                            // No need to mask the Method Table in the .NET diver
+                            XoredMethodTable = clrObj.Type.MethodTable,
+                            XorMask = 0
+                        });
                     }
                 }
                 if (!anyErrors)
@@ -916,6 +912,14 @@ namespace ScubaDiver
             bool hashCodeFallback = arg.QueryString.Get("hashcode_fallback").ToUpper() == "TRUE";
             string hashCodeStr = arg.QueryString.Get("hashcode");
             int userHashcode = 0;
+            if (long.TryParse(arg.QueryString.Get("handle"), out long handle) && handle != 0)
+            {
+                object known = _handles.Get(handle);
+                ulong address = _freezer.Pin(known);
+                ObjectDump dump = ObjectDumpFactory.Create(known, address, address);
+                dump.Handle = handle;
+                return JsonConvert.SerializeObject(dump);
+            }
             if (objAddrStr == null)
             {
                 return QuickError("Missing parameter 'address'");
@@ -936,6 +940,7 @@ namespace ScubaDiver
             {
                 (object instance, ulong pinnedAddress) = GetObject(objAddr, pinningRequested, typeName, hashCodeFallback ? userHashcode : null);
                 ObjectDump od = ObjectDumpFactory.Create(instance, objAddr, pinnedAddress);
+                od.Handle = _handles.HandleOf(instance);
                 return JsonConvert.SerializeObject(od);
             }
             catch (Exception e)

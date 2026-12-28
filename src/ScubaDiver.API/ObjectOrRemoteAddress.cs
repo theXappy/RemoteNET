@@ -17,7 +17,16 @@ namespace ScubaDiver.API
         public string Assembly { get; set; }
         public ulong RemoteAddress { get; set; }
         public string EncodedObject { get; set; }
-        public bool IsNull => IsRemoteAddress && RemoteAddress == 0;
+        /// <summary>
+        /// .NET targets: identifies the object even when the garbage collector moves it, so it doesn't have to be pinned.
+        /// 0 when only the address is known
+        /// </summary>
+        public long Handle { get; set; }
+        /// <summary>Whether the diver keeps the object alive for our session, until it's released</summary>
+        public bool IsHeld { get; set; }
+        /// <summary>Number of items, for arrays and collections</summary>
+        public int? Count { get; set; }
+        public bool IsNull => IsRemoteAddress && RemoteAddress == 0 && Handle == 0;
 
         public static ObjectOrRemoteAddress FromObj(object o) =>
             new() { EncodedObject = PrimitivesEncoder.Encode(o), Type = o.GetType().FullName };
