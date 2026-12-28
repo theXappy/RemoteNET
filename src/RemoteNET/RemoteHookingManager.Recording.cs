@@ -1,15 +1,27 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using RemoteNET.Common;
 using ScubaDiver.API.Interactions;
 
 namespace RemoteNET;
 
 /// <summary>
 /// Hooks that stay inside the target. Unlike <see cref="HookMethod(MethodBase, HarmonyPatchPosition, DynamifiedHookCallback, RemoteObject)"/>,
-/// a call doesn't wait for us: calls are recorded and read later.
+/// a call doesn't wait for us: calls are recorded and read later, and rules are decided on the spot.
 /// </summary>
 public partial class RemoteHookingManager
 {
+    /// <summary>Describes a method for <see cref="RecordCalls"/> and <see cref="AddRule"/></summary>
+    public static ObserveTarget Describe(MethodBase method, RemoteObject instance = null) => new()
+    {
+        TypeFullName = method.DeclaringType.FullName,
+        MethodName = method.Name,
+        DecoratedName = (method as IRttiMethodBase)?.MangledName,
+        ParametersTypeFullNames = ParameterTypeNames(method),
+        Instance = instance?.ToOora()
+    };
+
     /// <summary>Records calls of methods, for <see cref="ReadCalls"/></summary>
     /// <returns>A token or an error for each method, in the same order</returns>
     public IReadOnlyList<ObserveResult> RecordCalls(ObserveRequest request) => _app.Send<ObserveResponse>("observe", request).Results;
@@ -19,6 +31,10 @@ public partial class RemoteHookingManager
     public PollCallsResponse ReadCalls(int max = 1000, int waitMs = 0) =>
         _app.Send<PollCallsResponse>("poll_calls", new PollCallsRequest { Max = max, WaitMs = waitMs });
 
-    /// <summary>Stops recordings. No tokens means all of them</summary>
+    /// <summary>Skips a method or replaces its result, whenever the rule's conditions hold</summary>
+    /// <returns>A token for <see cref="Remove"/></returns>
+    public int AddRule(AddRuleRequest rule) => _app.Send<ObserveResult>("add_rule", rule).Token;
+
+    /// <summary>Stops recordings and rules. No tokens means all of them</summary>
     public void Remove(params int[] tokens) => _app.Send<object>("unhook", new TokensRequest { Tokens = tokens.ToList() });
 }

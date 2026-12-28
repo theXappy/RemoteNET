@@ -113,7 +113,11 @@ namespace ScubaDiver.API.Interactions
     public class ObserveRequest : SessionRequest
     {
         public List<ObserveTarget> Methods { get; set; } = new();
+        /// <summary>Extra values to read during the call, like "this.Name" or "arg0.Total" (managed targets)</summary>
+        public List<string> Capture { get; set; }
         public bool StackTraces { get; set; }
+        /// <summary>Allow hooking functions that are known to be risky (variadic ones)</summary>
+        public bool Force { get; set; }
     }
 
     public class ObserveResult
@@ -157,6 +161,7 @@ namespace ScubaDiver.API.Interactions
         public ObjectOrRemoteAddress This { get; set; }
         public List<ObjectOrRemoteAddress> Args { get; set; }
         public ObjectOrRemoteAddress Result { get; set; }
+        public Dictionary<string, ObjectOrRemoteAddress> Captured { get; set; }
         public string StackTrace { get; set; }
     }
 
@@ -165,5 +170,29 @@ namespace ScubaDiver.API.Interactions
         public List<CallRecord> Calls { get; set; } = new();
         /// <summary>Calls lost since the session started, because they came faster than they were read</summary>
         public long Dropped { get; set; }
+    }
+
+    public class RuleCondition
+    {
+        /// <summary>"arg0", "this" or, on managed targets, a path like "this.Name"</summary>
+        public string Path { get; set; }
+        /// <summary>==, !=, &lt;, &lt;=, &gt;, &gt;=, contains</summary>
+        public string Op { get; set; }
+        public ObjectOrRemoteAddress Value { get; set; }
+    }
+
+    /// <summary>
+    /// Changes calls inside the target, without a round trip to the client. All conditions must hold.
+    /// </summary>
+    public class AddRuleRequest : SessionRequest
+    {
+        public const string Skip = "skip";
+        public const string ReplaceResult = "result";
+
+        public ObserveTarget Method { get; set; }
+        public List<RuleCondition> Conditions { get; set; } = new();
+        public string Action { get; set; }
+        /// <summary>The result to return. Not needed for methods that return nothing</summary>
+        public ObjectOrRemoteAddress Result { get; set; }
     }
 }

@@ -622,7 +622,7 @@ namespace ScubaDiver
             if (request.Target == null)
                 return InvokeNative(request, out _);
             SessionOf(request);
-            return JsonConvert.SerializeObject(Call(request));
+            return JsonConvert.SerializeObject(RunAsCaller(request.Session, () => Call(request)));
         }
 
         private string InvokeNative(InvocationRequest request, out string returnType)
