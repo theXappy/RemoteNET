@@ -143,6 +143,12 @@ namespace ScubaDiver.API
             return JsonConvert.DeserializeObject<TResponse>(response);
         }
 
+        /// <summary>
+        /// Makes the diver listen at another address of its computer too, so that other computers can connect to it.
+        /// Whoever reaches it can run code in the target.
+        /// </summary>
+        public void Listen(IPAddress address) => SendRequest("listen", new() { ["address"] = address.ToString() });
+
         /// <summary>Starts to listen for calls from the diver, at the address that our connection to it comes from</summary>
         private void OpenCallbacks()
         {
