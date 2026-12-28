@@ -41,4 +41,51 @@ namespace ScubaDiver.API.Interactions
     {
         public List<ObjectOrRemoteAddress> Objects { get; set; } = new();
     }
+
+    public class ReadMembersRequest : SessionRequest
+    {
+        /// <summary>Objects to read from. A <see cref="ObjectOrRemoteAddress.IsType"/> reads static members</summary>
+        public List<ObjectOrRemoteAddress> Targets { get; set; } = new();
+        /// <summary>Members to read. Empty reads every field</summary>
+        public List<string> Members { get; set; }
+        /// <summary>Property getters are code in the target, so they only run when this is set</summary>
+        public bool RunGetters { get; set; }
+    }
+
+    public class MemberValue
+    {
+        public string Name { get; set; }
+        public string DeclaredType { get; set; }
+        /// <summary>"field" or "property"</summary>
+        public string Source { get; set; }
+        public bool CanWrite { get; set; }
+        public ObjectOrRemoteAddress Value { get; set; }
+        public string Error { get; set; }
+    }
+
+    public class ObjectMembers
+    {
+        public List<MemberValue> Members { get; set; } = new();
+        public string Error { get; set; }
+    }
+
+    public class ReadMembersResponse
+    {
+        public List<ObjectMembers> Results { get; set; } = new();
+    }
+
+    public class ReadItemsRequest : SessionRequest
+    {
+        public ObjectOrRemoteAddress Target { get; set; }
+        public int Offset { get; set; }
+        public int Count { get; set; }
+    }
+
+    public class ReadItemsResponse
+    {
+        /// <summary>Null when the collection doesn't know its size</summary>
+        public int? Total { get; set; }
+        public bool HasMore { get; set; }
+        public List<ObjectOrRemoteAddress> Items { get; set; } = new();
+    }
 }

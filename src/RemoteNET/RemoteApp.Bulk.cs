@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using ScubaDiver.API;
@@ -35,5 +36,36 @@ public abstract partial class RemoteApp
     {
         GetRemoteObjects(typeFullNameFilter, out int total, limit: 0);
         return total;
+    }
+
+    /// <summary>Reads members of many objects at once (.NET targets)</summary>
+    /// <param name="members">Names, or paths like "Customer.Name". Null reads every field</param>
+    /// <param name="runGetters">Property getters are code in the target, so they only run when this is set</param>
+    /// <returns>One result per object, in the same order</returns>
+    public IReadOnlyList<ObjectMembers> ReadMembers(IEnumerable<RemoteObject> objects, IEnumerable<string> members = null, bool runGetters = false)
+    {
+        List<RemoteObject> targets = objects.ToList();
+        IReadOnlyList<ObjectMembers> results = ReadMembers(targets.Select(o => o.ToOora()), members, runGetters);
+        GC.KeepAlive(targets);
+        return results;
+    }
+
+    public ObjectMembers ReadStaticMembers(string typeFullName, string assembly = null, IEnumerable<string> members = null, bool runGetters = false) =>
+        ReadMembers(new[] { ObjectOrRemoteAddress.FromType(typeFullName, assembly) }, members, runGetters)[0];
+
+    private IReadOnlyList<ObjectMembers> ReadMembers(IEnumerable<ObjectOrRemoteAddress> targets, IEnumerable<string> members, bool runGetters) =>
+        Send<ReadMembersResponse>("read_members", new ReadMembersRequest
+        {
+            Targets = targets.ToList(),
+            Members = members?.ToList(),
+            RunGetters = runGetters
+        }).Results;
+
+    /// <summary>Reads a part of an array or collection (.NET targets)</summary>
+    public ReadItemsResponse ReadItems(RemoteObject collection, int offset = 0, int count = 100)
+    {
+        ReadItemsResponse response = Send<ReadItemsResponse>("read_items", new ReadItemsRequest { Target = collection.ToOora(), Offset = offset, Count = count });
+        GC.KeepAlive(collection);
+        return response;
     }
 }

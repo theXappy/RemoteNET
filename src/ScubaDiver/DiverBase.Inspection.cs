@@ -51,6 +51,8 @@ namespace ScubaDiver
             });
             Handle<FindObjectsRequest>("/find_objects", FindObjects);
             Handle<ObjectsRequest>("/release", req => { Release(req); return Ok; });
+            Handle<ReadMembersRequest>("/read_members", ReadMembers);
+            Handle<ReadItemsRequest>("/read_items", ReadItems);
 
             _sessionsTimer = new Timer(_ => EndAbandonedSessions(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         }
@@ -77,6 +79,8 @@ namespace ScubaDiver
         protected virtual FindObjectsResponse FindObjects(FindObjectsRequest request) => throw NotForThisRuntime();
         protected virtual void Release(ObjectsRequest request) => throw NotForThisRuntime();
         protected abstract void ReleaseAll(string session);
+        protected virtual ReadMembersResponse ReadMembers(ReadMembersRequest request) => throw NotForThisRuntime();
+        protected virtual ReadItemsResponse ReadItems(ReadItemsRequest request) => throw NotForThisRuntime();
 
         private NotSupportedException NotForThisRuntime() => new($"Not supported on {InspectionRuntimeName} targets");
 
@@ -110,5 +114,15 @@ namespace ScubaDiver
         }
 
         #endregion
+
+        protected static ObjectOrRemoteAddress DescribePrimitive(object value)
+        {
+            const int longest = 4000;
+            if (value is not string { Length: > longest } text)
+                return ObjectOrRemoteAddress.FromObj(value);
+            ObjectOrRemoteAddress start = ObjectOrRemoteAddress.FromObj(text.Substring(0, longest));
+            start.FullLength = text.Length;
+            return start;
+        }
     }
 }
