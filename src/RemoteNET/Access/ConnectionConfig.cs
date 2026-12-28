@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 
 namespace RemoteNET.Access
 {
@@ -12,6 +13,11 @@ namespace RemoteNET.Access
     {
         public ConnectionStrategy Strategy { get; set; } = ConnectionStrategy.Unknown;
         public string TargetDllToProxy { get; set; } = null;
+        /// <summary>
+        /// Another address where the diver has to listen. Normally only this computer can reach it. With one of the
+        /// network addresses of this computer, other computers can too, and run code in the target.
+        /// </summary>
+        public IPAddress ListenAddress { get; set; } = null;
 
         public static ConnectionConfig Default => new ConnectionConfig();
         public static ConnectionConfig DllInjection => new ConnectionConfig { Strategy = ConnectionStrategy.DllInjection };
