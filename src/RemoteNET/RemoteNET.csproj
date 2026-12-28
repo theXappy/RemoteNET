@@ -20,6 +20,10 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<InternalsVisibleTo Include="RemoteNET.RegressionTests" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<PackageReference Include="InjectableDotNetHost.Injector" Version="1.0.15">
 			<IncludeAssets>All</IncludeAssets>
 			<PrivateAssets>None</PrivateAssets>

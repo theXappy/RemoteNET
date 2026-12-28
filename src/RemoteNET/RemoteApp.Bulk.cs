@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using RemoteNET.Internal.Reflection.DotNet;
 using ScubaDiver.API;
 using ScubaDiver.API.Interactions;
+using ScubaDiver.API.Interactions.Object;
 
 namespace RemoteNET;
 
@@ -68,4 +70,56 @@ public abstract partial class RemoteApp
         GC.KeepAlive(collection);
         return response;
     }
+
+    /// <summary>Sets a field or property. The value is converted to its type (.NET targets)</summary>
+    public void SetMember(RemoteObject target, string member, object value)
+    {
+        SetMember(target.ToOora(), member, value);
+        GC.KeepAlive(target);
+    }
+
+    public void SetStaticMember(string typeFullName, string assembly, string member, object value) =>
+        SetMember(ObjectOrRemoteAddress.FromType(typeFullName, assembly), member, value);
+
+    private void SetMember(ObjectOrRemoteAddress target, string member, object value)
+    {
+        Send<InvocationResults>("set_field", new FieldSetRequest { Target = target, FieldName = member, Value = ToOora(value) });
+        GC.KeepAlive(value);
+    }
+
+    /// <summary>
+    /// Calls a method by its name, without getting its type first. The target chooses the overload and converts the
+    /// arguments to what it takes.
+    /// </summary>
+    /// <param name="parameterTypes">Full names, to choose between overloads (.NET targets)</param>
+    /// <param name="onUiThread">Run on the UI thread of the target (WPF and WinForms)</param>
+    public InvocationResults Invoke(RemoteObject target, string method, IEnumerable<object> args = null, IEnumerable<string> parameterTypes = null, bool onUiThread = false)
+    {
+        InvocationResults results = Invoke(target.ToOora(), method, args, parameterTypes, onUiThread);
+        GC.KeepAlive(target);
+        return results;
+    }
+
+    /// <param name="method">".ctor" creates an object</param>
+    /// <inheritdoc cref="Invoke(RemoteObject, string, IEnumerable{object}, IEnumerable{string}, bool)"/>
+    public InvocationResults InvokeStatic(string typeFullName, string assembly, string method, IEnumerable<object> args = null, IEnumerable<string> parameterTypes = null, bool onUiThread = false) =>
+        Invoke(ObjectOrRemoteAddress.FromType(typeFullName, assembly), method, args, parameterTypes, onUiThread);
+
+    private InvocationResults Invoke(ObjectOrRemoteAddress target, string method, IEnumerable<object> args, IEnumerable<string> parameterTypes, bool onUiThread)
+    {
+        List<object> values = args?.ToList() ?? new List<object>();
+        InvocationResults results = Send<InvocationResults>("invoke", new InvocationRequest
+        {
+            Target = target,
+            MethodName = method,
+            Parameters = values.Select(ToOora).ToList(),
+            ParameterTypes = parameterTypes?.ToList(),
+            OnUiThread = onUiThread
+        });
+        GC.KeepAlive(values);
+        return results;
+    }
+
+    private static ObjectOrRemoteAddress ToOora(object value) =>
+        value as ObjectOrRemoteAddress ?? ManagedRemoteFunctionsInvokeHelper.CreateRemoteParameter(value);
 }
