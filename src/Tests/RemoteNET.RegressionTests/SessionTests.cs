@@ -45,6 +45,15 @@ namespace RemoteNET.RegressionTests
         protected static object? Plain(ObjectOrRemoteAddress value) => value.IsNull ? null : PrimitivesEncoder.Decode(value);
 
         [Test]
+        public async Task StaysRegisteredWhenAnotherConnectionCloses()
+        {
+            (await LocalTargetSession.ConnectAsync(Target.Process)).Dispose();
+            using DiverCommunicator stranger = new("127.0.0.1", Session.Main.Communicator.DiverPort);
+            Assert.That(stranger.KillDiver(), Is.False, "A diver only stops by itself when it has no clients");
+            Assert.That(Session.Main.Communicator.CheckAliveness(), Is.True);
+        }
+
+        [Test]
         public void ListensOnThisComputerOnly()
         {
             IPAddress? outside = Dns.GetHostAddresses(Dns.GetHostName()).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a));
