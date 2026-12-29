@@ -7,7 +7,7 @@ using ScubaDiver.API.Interactions.Dumps;
 
 namespace RemoteNET;
 
-public abstract partial class RemoteApp : IDisposable
+public abstract class RemoteApp : IDisposable
 {
     public abstract DiverCommunicator Communicator { get; }
     public abstract RemoteHookingManager HookingManager { get; }
