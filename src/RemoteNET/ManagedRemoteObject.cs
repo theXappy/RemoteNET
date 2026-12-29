@@ -98,7 +98,7 @@ namespace RemoteNET
             if (!_isHeld)
                 return;
             _isHeld = false;
-            _app.ReleaseLater(_found);
+            _app.Communicator?.ReleaseLater(_found);
         }
 
         ~ManagedRemoteObject()
