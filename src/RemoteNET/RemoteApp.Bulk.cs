@@ -17,7 +17,7 @@ public abstract partial class RemoteApp
     /// <param name="includeDerived">.NET targets: also objects of types that inherit from a matching one</param>
     public IReadOnlyList<RemoteObject> GetRemoteObjects(string typeFullNameFilter, out int total, int limit = 1000, bool includeDerived = false)
     {
-        FindObjectsResponse found = Send<FindObjectsResponse>("find_objects", new FindObjectsRequest
+        FindObjectsResponse found = Communicator.Request<FindObjectsResponse>("find_objects", new FindObjectsRequest
         {
             TypeFilter = typeFullNameFilter,
             Limit = limit,

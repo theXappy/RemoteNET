@@ -5,6 +5,7 @@ using System.Text;
 using System.Reflection;
 using RemoteNET.Access;
 using RemoteNET.Internal.Extensions;
+using ScubaDiver.API;
 
 namespace RemoteNET.RegressionTests
 {
@@ -37,6 +38,15 @@ namespace RemoteNET.RegressionTests
         {
             Session?.Dispose();
             Target?.Dispose();
+        }
+
+        [Test]
+        public async Task StaysRegisteredWhenAnotherConnectionCloses()
+        {
+            (await LocalTargetSession.ConnectAsync(Target.Process)).Dispose();
+            using DiverCommunicator stranger = new("127.0.0.1", Session.Main.Communicator.DiverPort);
+            Assert.That(stranger.KillDiver(), Is.False, "A diver only stops by itself when it has no clients");
+            Assert.That(Session.Main.Communicator.CheckAliveness(), Is.True);
         }
 
         [Test]

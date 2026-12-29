@@ -273,7 +273,6 @@ namespace RemoteNET
         {
             // Detach only: unregister this client but leave the diver alive for other/future clients.
             // Use RemoteApp.KillDiver() to explicitly shut the diver down.
-            EndSession();
             try { _managedCommunicator?.UnregisterClient(); } catch { }
             try { _managedCommunicator?.Dispose(); } catch { }
             _managedCommunicator = null;
