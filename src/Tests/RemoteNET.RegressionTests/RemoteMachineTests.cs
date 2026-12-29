@@ -182,7 +182,7 @@ namespace RemoteNET.RegressionTests
             using RemoteMachine machine = new(ServerHere.Host, server.Address.Port, key);
             using NetworkTargetSession session = await NetworkTargetSession.ConnectAsync(machine, _target.Process.Id);
             server.Dispose();
-            session.Managed.KeepAlive();
+            session.Managed.Communicator.KeepAlive();
             // Memory is read by the server, which says so instead of the session ending
             Assert.That(() => session.Memory.Read(0x10000, new byte[8]),
                 Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.ServerUnreachable));
