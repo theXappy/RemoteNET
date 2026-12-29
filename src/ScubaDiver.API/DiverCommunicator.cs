@@ -26,7 +26,7 @@ namespace ScubaDiver.API
     /// <summary>
     /// Communicates with a diver in a remote process
     /// </summary>
-    public class DiverCommunicator : IDisposable
+    public partial class DiverCommunicator : IDisposable
     {
         readonly object _withErrors = NewtonsoftProxy.JsonSerializerSettingsWithErrors;
 
@@ -607,6 +607,7 @@ namespace ScubaDiver.API
 
         public void Dispose()
         {
+            EndSession();
             if (_httpClient != null)
             {
                 try

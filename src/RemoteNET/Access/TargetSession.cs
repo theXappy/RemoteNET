@@ -39,9 +39,9 @@ namespace RemoteNET.Access
     /// </summary>
     public abstract class TargetSession : IDisposable
     {
-        private Timer _keepAlive;
         private readonly AttachedProcessMessage _target;
         private int _disposed;
+        private int _lost;
 
         public int ProcessId => _target.Id;
         public string ProcessName => _target.Name;
@@ -109,7 +109,10 @@ namespace RemoteNET.Access
             }
             if (IsNativeTarget && Native == null)
                 throw new ConnectException(ConnectProblem.NoAnswer, "The native side of the diver didn't answer in time");
-            _keepAlive = new Timer(_ => KeepAlive(), null, 5000, 5000);
+
+            Watch(Managed.Communicator);
+            if (Native != null)
+                Watch(Native.Communicator);
         }
 
         private static bool HasNativeDiver(HelloResponse managed) =>
@@ -124,7 +127,10 @@ namespace RemoteNET.Access
             try
             {
                 hello = communicator.Request<HelloResponse>("hello");
-                return communicator;
+                if (communicator.RegisterClient())
+                    return communicator;
+                communicator.Dispose();
+                return null;
             }
             catch (RemoteException ex)
             {
@@ -134,37 +140,33 @@ namespace RemoteNET.Access
             }
         }
 
-        private void KeepAlive()
+        /// <summary>Notices when one side of the diver stops answering</summary>
+        private void Watch(DiverCommunicator communicator)
         {
+            communicator.Lost += OnLost;
+            communicator.KeepAlive();
+        }
+
+        private void OnLost(Exception ex)
+        {
+            if (_disposed != 0 || Interlocked.Exchange(ref _lost, 1) != 0)
+                return;
+            string reason;
             try
             {
-                Managed.KeepAlive();
-                Native?.KeepAlive();
+                reason = HasEnded() ? "The process has ended" : "The process stopped answering: " + ex.Message;
             }
-            catch (Exception) when (_disposed != 0)
+            catch (Exception)
             {
+                reason = "The process has ended";
             }
-            catch (Exception ex)
-            {
-                _keepAlive.Change(Timeout.Infinite, Timeout.Infinite);
-                string reason;
-                try
-                {
-                    reason = HasEnded() ? "The process has ended" : "The process stopped answering: " + ex.Message;
-                }
-                catch (Exception)
-                {
-                    reason = "The process has ended";
-                }
-                Lost?.Invoke(reason);
-            }
+            Lost?.Invoke(reason);
         }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
-            _keepAlive?.Dispose();
             Managed?.Dispose();
             Native?.Dispose();
             Memory.Dispose();
