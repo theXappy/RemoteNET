@@ -20,6 +20,6 @@ namespace ScubaDiver
 
         protected override string InspectionRuntimeName => "managed";
 
-        protected override void ReleaseAll(string session) => _handles.ReleaseAll(session);
+        protected override void ReleaseAllObjects() => _handles.ReleaseAll();
     }
 }
