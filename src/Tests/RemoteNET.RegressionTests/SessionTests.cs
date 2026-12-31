@@ -57,9 +57,8 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
-        public async Task StaysRegisteredWhenAnotherConnectionCloses()
+        public void KeepsTheDiverRunning()
         {
-            (await LocalTargetSession.ConnectAsync(Target.Process)).Dispose();
             using DiverCommunicator stranger = new("127.0.0.1", Session.Main.Communicator.DiverPort);
             Assert.That(stranger.KillDiver(), Is.False, "A diver only stops by itself when it has no clients");
             Assert.That(Session.Main.Communicator.CheckAliveness(), Is.True);
@@ -222,7 +221,7 @@ namespace RemoteNET.RegressionTests
                 Assert.That(call.Returned, Is.True);
                 Assert.That(Read(Net.GetRemoteObject(call.Result), "Title"), Is.EqualTo("Wireless Mouse"));
                 Assert.That(call.DurationUs, Is.GreaterThanOrEqualTo(0));
-                Assert.That(call.CausedBy, Is.EqualTo(Net.Communicator.SessionId));
+                Assert.That(call.ByClient, Is.True);
             }
             finally
             {
@@ -303,9 +302,11 @@ namespace RemoteNET.RegressionTests
             Assert.That(Net.CountInstances(type), Is.GreaterThanOrEqualTo(before + 50), "Held while we have proxies or haven't released them");
             GC.Collect();
             GC.WaitForPendingFinalizers();
-            Net.Communicator.KeepAlive();
-            Net.InvokeStatic("System.GC", null, "Collect");
-            Assert.That(Net.CountInstances(type), Is.LessThan(before + 10));
+            Assert.That(() =>
+            {
+                Net.InvokeStatic("System.GC", null, "Collect");
+                return Net.CountInstances(type);
+            }, Is.LessThan(before + 10).After(10_000, 200));
 
             [MethodImpl(MethodImplOptions.NoInlining)]
             void CreateAndForget()
@@ -316,14 +317,22 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
-        public async Task EndingASessionRemovesItsHooksAndLeavesOthersAlone()
+        public async Task NothingIsLeftFromPreviousClients()
         {
             RemoteObject cable = Find("Product", "Sku", "CB-004");
-            LocalTargetSession second = await LocalTargetSession.ConnectAsync(Target.Process);
-            second.Managed.HookingManager.AddRule(new AddRuleRequest { Method = Method("Product", "IsInStock"), Action = AddRuleRequest.Skip, Result = V(false) });
-            Assert.That(Plain(Net.Invoke(cable, "IsInStock")), Is.EqualTo(false));
-            second.Dispose();
-            Assert.That(Plain(Net.Invoke(cable, "IsInStock")), Is.EqualTo(true));
+            AddRuleRequest outOfStock = new() { Method = Method("Product", "IsInStock"), Action = AddRuleRequest.Skip, Result = V(false) };
+            object? InStock() => Plain(Net.Invoke(cable, "IsInStock"));
+
+            // A client that never disposed anything, like one that crashed
+            Net.HookingManager.AddRule(outOfStock);
+            Assert.That(InStock(), Is.EqualTo(false));
+            LocalTargetSession next = await LocalTargetSession.ConnectAsync(Target.Process);
+            Assert.That(InStock(), Is.EqualTo(true));
+
+            next.Managed.HookingManager.AddRule(outOfStock);
+            Assert.That(InStock(), Is.EqualTo(false));
+            next.Dispose();
+            Assert.That(InStock(), Is.EqualTo(true));
         }
     }
 
@@ -426,7 +435,7 @@ namespace RemoteNET.RegressionTests
             Native.HookingManager.Remove(result.Token);
             Assert.That(call.This.RemoteAddress, Is.EqualTo(keyboard.RemoteToken));
             Assert.That(call.Returned, Is.True);
-            Assert.That(call.CausedBy, Is.EqualTo(Native.Communicator.SessionId));
+            Assert.That(call.ByClient, Is.True);
             Assert.That(Plain(call.Result), Is.EqualTo(1049.70).Within(0.001));
         }
 
