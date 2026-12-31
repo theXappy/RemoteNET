@@ -18,7 +18,7 @@ public abstract partial class RemoteApp
     /// <param name="includeDerived">.NET targets: also objects of types that inherit from a matching one</param>
     public IReadOnlyList<RemoteObject> GetRemoteObjects(string typeFullNameFilter, out int total, int limit = 1000, bool includeDerived = false)
     {
-        FindObjectsResponse found = Communicator.Request<FindObjectsResponse>("find_objects", new FindObjectsRequest
+        FindObjectsResponse found = Communicator.RequestAndHold<FindObjectsResponse>("find_objects", new FindObjectsRequest
         {
             TypeFilter = typeFullNameFilter,
             Limit = limit,
@@ -64,7 +64,7 @@ public abstract partial class RemoteApp
     /// <summary>Reads a part of an array or collection (.NET targets)</summary>
     public ReadItemsResponse ReadItems(RemoteObject collection, int offset = 0, int count = 100)
     {
-        ReadItemsResponse response = Communicator.Request<ReadItemsResponse>("read_items", new ReadItemsRequest { Target = collection.ToOora(), Offset = offset, Count = count });
+        ReadItemsResponse response = Communicator.RequestAndHold<ReadItemsResponse>("read_items", new ReadItemsRequest { Target = collection.ToOora(), Offset = offset, Count = count });
         GC.KeepAlive(collection);
         return response;
     }
