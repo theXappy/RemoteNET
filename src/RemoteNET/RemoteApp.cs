@@ -63,7 +63,13 @@ public abstract partial class RemoteApp : IDisposable
 
 
     public abstract RemoteObject GetRemoteObject(ulong remoteAddress, string typeName, int? hashCode = null);
-    public virtual RemoteObject GetRemoteObject(ObjectOrRemoteAddress oora) => GetRemoteObject(oora.RemoteAddress, oora.Type);
+    public virtual RemoteObject GetRemoteObject(ObjectOrRemoteAddress oora)
+    {
+        RemoteObject result = GetRemoteObject(oora.RemoteAddress, oora.Type);
+        // It can be what keeps the object pinned, until the result has its own pin
+        GC.KeepAlive(oora);
+        return result;
+    }
     public virtual RemoteObject GetRemoteObject(CandidateObject candidate) => GetRemoteObject(candidate.Address, candidate.TypeFullName, candidate.HashCode);
 
     /// <summary>
