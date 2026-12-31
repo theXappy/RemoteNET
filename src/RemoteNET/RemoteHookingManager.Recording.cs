@@ -12,7 +12,7 @@ public partial class RemoteHookingManager
 {
     /// <summary>Records calls of methods, for <see cref="ReadCalls"/></summary>
     /// <returns>A token or an error for each method, in the same order</returns>
-    public IReadOnlyList<ObserveResult> RecordCalls(ObserveRequest request) => _app.Communicator.Request<ObserveResponse>("observe", request).Results;
+    public IReadOnlyList<ObserveResult> RecordCalls(ObserveRequest request) => _app.Communicator.RequestAndHold<ObserveResponse>("observe", request).Results;
 
     /// <summary>Takes the calls that were recorded since the last time</summary>
     /// <param name="waitMs">How long to wait for the first one</param>

@@ -15,19 +15,18 @@ using ScubaDiver.Hooking;
 namespace ScubaDiver
 {
     /// <summary>
-    /// Client sessions, and hooks that work without a round trip to the client: observers
+    /// What the diver keeps for its client, and hooks that work without a round trip to the client: observers
     /// </summary>
     public abstract partial class DiverBase
     {
         public const int ProtocolVersion = 2;
         private const int MaxQueuedCalls = 20_000;
-        private static readonly TimeSpan SessionTimeout = TimeSpan.FromSeconds(60);
 
         [DllImport("kernel32.dll")]
         private static extern int GetCurrentThreadId();
 
-        /// <summary>The session whose request runs target code on this thread, if any</summary>
-        [ThreadStatic] protected static string CurrentCaller;
+        /// <summary>Set while a request of the client runs target code on this thread</summary>
+        [ThreadStatic] private static bool _calledByClient;
         /// <summary>Set while our own hook code runs, so target code it triggers isn't recorded</summary>
         [ThreadStatic] private static bool _insideHook;
         [ThreadStatic] private static List<OpenCall> _openCalls;
@@ -50,25 +49,16 @@ namespace ScubaDiver
         private sealed class Observer
         {
             public int Token;
-            public ClientSession Session;
             public string Method;
             public bool StackTraces;
         }
 
-        protected sealed class ClientSession
-        {
-            public string Id;
-            public long LastSeen = Stopwatch.GetTimestamp();
-            public readonly ConcurrentQueue<CallRecord> Calls = new();
-            public readonly ManualResetEventSlim CallsArrived = new(false);
-            public int Queued;
-            public long Dropped;
-            public long Sequence;
-            internal readonly ConcurrentDictionary<int, object> Hooks = new();
-        }
-
-        private readonly ConcurrentDictionary<string, ClientSession> _sessions = new();
-        private Timer _sessionsTimer;
+        private readonly ConcurrentQueue<CallRecord> _calls = new();
+        private readonly ManualResetEventSlim _callsArrived = new(false);
+        private int _queuedCalls;
+        private long _droppedCalls;
+        private long _callSequence;
+        private readonly ConcurrentDictionary<int, List<Hook>> _hooks = new();
 
         private void AddInspectionCommands()
         {
@@ -81,13 +71,11 @@ namespace ScubaDiver
                 ProcessId = Process.GetCurrentProcess().Id,
                 Features = _responseBodyCreators.Keys.Select(k => k.TrimStart('/')).ToList()
             });
-            Handle<SessionRequest>("/session_ping", _ => Ok);
-            Handle<SessionRequest>("/session_end", req =>
+            _responseBodyCreators["/release_all"] = _ =>
             {
-                if (_sessions.TryRemove(req.Session, out ClientSession session))
-                    End(session);
-                return Ok;
-            });
+                ReleaseAll();
+                return JsonConvert.SerializeObject(Ok);
+            };
             Handle<FindObjectsRequest>("/find_objects", FindObjects);
             Handle<ObjectsRequest>("/release", req => { Release(req); return Ok; });
             Handle<ReadMembersRequest>("/read_members", ReadMembers);
@@ -95,23 +83,17 @@ namespace ScubaDiver
             Handle<ObserveRequest>("/observe", Observe);
             Handle<TokensRequest>("/unhook", Unhook);
             Handle<PollCallsRequest>("/poll_calls", PollCalls);
-
-            _sessionsTimer = new Timer(_ => EndAbandonedSessions(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         }
 
         private static readonly Dictionary<string, string> Ok = new() { ["status"] = "OK" };
 
-        private void Handle<TRequest>(string path, Func<TRequest, object> handler) where TRequest : SessionRequest
+        private void Handle<TRequest>(string path, Func<TRequest, object> handler) where TRequest : class
         {
             _responseBodyCreators[path] = message =>
             {
                 if (string.IsNullOrEmpty(message.Body))
                     return QuickError("Missing body");
-                TRequest request = JsonConvert.DeserializeObject<TRequest>(message.Body);
-                if (string.IsNullOrEmpty(request?.Session))
-                    return QuickError("Missing session");
-                SessionOf(request);
-                return JsonConvert.SerializeObject(handler(request));
+                return JsonConvert.SerializeObject(handler(JsonConvert.DeserializeObject<TRequest>(message.Body)));
             };
         }
 
@@ -120,7 +102,7 @@ namespace ScubaDiver
         protected abstract string InspectionRuntimeName { get; }
         protected abstract FindObjectsResponse FindObjects(FindObjectsRequest request);
         protected abstract void Release(ObjectsRequest request);
-        protected abstract void ReleaseAll(string session);
+        protected abstract void ReleaseAllObjects();
         protected virtual ReadMembersResponse ReadMembers(ReadMembersRequest request) => throw NotForThisRuntime();
         protected virtual ReadItemsResponse ReadItems(ReadItemsRequest request) => throw NotForThisRuntime();
         /// <summary>Describes a value without running target code</summary>
@@ -133,69 +115,47 @@ namespace ScubaDiver
 
         #endregion
 
-        #region Sessions
-
-        protected ClientSession SessionOf(SessionRequest request)
+        /// <summary>The client is done, or a new one starts and the previous one may have crashed</summary>
+        private void ReleaseAll()
         {
-            ClientSession session = _sessions.GetOrAdd(request.Session, id => new ClientSession { Id = id });
-            Interlocked.Exchange(ref session.LastSeen, Stopwatch.GetTimestamp());
-            return session;
+            RemoveHooks(_hooks.Keys.ToList());
+            ReleaseAllObjects();
+            while (_calls.TryDequeue(out _))
+                Interlocked.Decrement(ref _queuedCalls);
+            Interlocked.Exchange(ref _droppedCalls, 0);
         }
 
-        private void EndAbandonedSessions()
+        protected static T RunForClient<T>(Func<T> action)
         {
-            foreach (ClientSession session in _sessions.Values)
-            {
-                double seconds = (Stopwatch.GetTimestamp() - Interlocked.Read(ref session.LastSeen)) / (double)Stopwatch.Frequency;
-                if (seconds > SessionTimeout.TotalSeconds && _sessions.TryRemove(session.Id, out _))
-                {
-                    Logger.Debug($"[DiverBase] Session {session.Id} is gone, releasing what it held");
-                    End(session);
-                }
-            }
-        }
-
-        private void End(ClientSession session)
-        {
-            RemoveHooks(session, session.Hooks.Keys.ToList());
-            ReleaseAll(session.Id);
-        }
-
-        protected static T RunAsCaller<T>(string session, Func<T> action)
-        {
-            string previous = CurrentCaller;
-            CurrentCaller = session;
+            bool previous = _calledByClient;
+            _calledByClient = true;
             try
             {
                 return action();
             }
             finally
             {
-                CurrentCaller = previous;
+                _calledByClient = previous;
             }
         }
-
-        #endregion
 
         #region Observers
 
         private ObserveResponse Observe(ObserveRequest request)
         {
-            ClientSession session = SessionOf(request);
             ObserveResponse response = new();
             foreach (ObserveTarget method in request.Methods)
             {
                 Observer observer = new()
                 {
                     Token = AssignCallbackToken(),
-                    Session = session,
                     Method = $"{method.TypeFullName}.{method.MethodName}|{method.DecoratedName}|{string.Join(",", method.ParametersTypeFullNames ?? new List<string>())}",
                     StackTraces = request.StackTraces
                 };
                 try
                 {
                     List<Hook> hooks = new();
-                    session.Hooks[observer.Token] = hooks;
+                    _hooks[observer.Token] = hooks;
                     ulong instance = AddressForHook(method.Instance);
                     if (CanHookReturn(method))
                     {
@@ -215,7 +175,7 @@ namespace ScubaDiver
                 }
                 catch (Exception ex)
                 {
-                    RemoveHooks(session, new[] { observer.Token });
+                    RemoveHooks(new[] { observer.Token });
                     response.Results.Add(new ObserveResult { Error = ex.GetBaseException().Message });
                 }
             }
@@ -240,18 +200,17 @@ namespace ScubaDiver
 
         private object Unhook(TokensRequest request)
         {
-            ClientSession session = SessionOf(request);
-            RemoveHooks(session, request.Tokens.Count > 0 ? request.Tokens : session.Hooks.Keys.ToList());
+            RemoveHooks(request.Tokens.Count > 0 ? request.Tokens : _hooks.Keys.ToList());
             return Ok;
         }
 
-        private void RemoveHooks(ClientSession session, IEnumerable<int> tokens)
+        private void RemoveHooks(IEnumerable<int> tokens)
         {
             foreach (int token in tokens)
             {
-                if (!session.Hooks.TryRemove(token, out object hooks))
+                if (!_hooks.TryRemove(token, out List<Hook> hooks))
                     continue;
-                foreach (Hook hook in (List<Hook>)hooks)
+                foreach (Hook hook in hooks)
                 {
                     try
                     {
@@ -284,11 +243,11 @@ namespace ScubaDiver
                 CallRecord record = new()
                 {
                     Token = observer.Token,
-                    Sequence = Interlocked.Increment(ref observer.Session.Sequence),
+                    Sequence = Interlocked.Increment(ref _callSequence),
                     TimeUtcTicks = DateTime.UtcNow.Ticks,
                     ThreadId = GetCurrentThreadId(),
                     Depth = number - 1,
-                    CausedBy = CurrentCaller,
+                    ByClient = _calledByClient,
                     This = Describe(self),
                     Args = args.Select(Describe).ToList(),
                     StackTrace = observer.StackTraces ? new StackTrace(2).ToString() : null
@@ -296,7 +255,7 @@ namespace ScubaDiver
                 if (returnIsHooked)
                     open.Add(new OpenCall { Observer = observer, Record = record, Call = number, StartTimestamp = Stopwatch.GetTimestamp() });
                 else
-                    Enqueue(observer.Session, record);
+                    Enqueue(record);
             }
             catch (Exception ex)
             {
@@ -326,9 +285,9 @@ namespace ScubaDiver
                 OpenCall call = _openCalls[index];
                 for (int i = _openCalls.Count - 1; i > index; i--)
                 {
-                    if (_openCalls[i].Observer.Session != observer.Session || _openCalls[i].Call == call.Call)
+                    if (_openCalls[i].Call == call.Call)
                         continue;
-                    Enqueue(_openCalls[i].Observer.Session, _openCalls[i].Record);
+                    Enqueue(_openCalls[i].Record);
                     _openCalls.RemoveAt(i);
                 }
                 _openCalls.RemoveAt(index);
@@ -336,7 +295,7 @@ namespace ScubaDiver
                 call.Record.DurationUs = (now - call.StartTimestamp) * 1_000_000.0 / Stopwatch.Frequency;
                 call.Record.Returned = true;
                 call.Record.Result = Describe(result);
-                Enqueue(observer.Session, call.Record);
+                Enqueue(call.Record);
             }
             catch (Exception ex)
             {
@@ -349,36 +308,35 @@ namespace ScubaDiver
             return true;
         }
 
-        private static void Enqueue(ClientSession session, CallRecord record)
+        private void Enqueue(CallRecord record)
         {
-            if (Interlocked.Increment(ref session.Queued) > MaxQueuedCalls)
+            if (Interlocked.Increment(ref _queuedCalls) > MaxQueuedCalls)
             {
                 // The oldest calls go first
-                if (session.Calls.TryDequeue(out _))
-                    Interlocked.Decrement(ref session.Queued);
-                Interlocked.Increment(ref session.Dropped);
+                if (_calls.TryDequeue(out _))
+                    Interlocked.Decrement(ref _queuedCalls);
+                Interlocked.Increment(ref _droppedCalls);
             }
-            session.Calls.Enqueue(record);
-            session.CallsArrived.Set();
+            _calls.Enqueue(record);
+            _callsArrived.Set();
         }
 
         private PollCallsResponse PollCalls(PollCallsRequest request)
         {
-            ClientSession session = SessionOf(request);
-            if (session.Calls.IsEmpty && request.WaitMs > 0)
+            if (_calls.IsEmpty && request.WaitMs > 0)
             {
-                session.CallsArrived.Reset();
-                if (session.Calls.IsEmpty)
-                    session.CallsArrived.Wait(Math.Min(request.WaitMs, 5000));
+                _callsArrived.Reset();
+                if (_calls.IsEmpty)
+                    _callsArrived.Wait(Math.Min(request.WaitMs, 5000));
             }
 
             PollCallsResponse response = new();
-            while (response.Calls.Count < request.Max && session.Calls.TryDequeue(out CallRecord record))
+            while (response.Calls.Count < request.Max && _calls.TryDequeue(out CallRecord record))
             {
-                Interlocked.Decrement(ref session.Queued);
+                Interlocked.Decrement(ref _queuedCalls);
                 response.Calls.Add(record);
             }
-            response.Dropped = Interlocked.Read(ref session.Dropped);
+            response.Dropped = Interlocked.Read(ref _droppedCalls);
             return response;
         }
 

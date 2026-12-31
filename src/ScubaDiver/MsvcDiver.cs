@@ -621,7 +621,6 @@ namespace ScubaDiver
                 return QuickError("Failed to deserialize body");
             if (request.Target == null)
                 return InvokeNative(request, out _);
-            SessionOf(request);
             return JsonConvert.SerializeObject(Call(request));
         }
 
