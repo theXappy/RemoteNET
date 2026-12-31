@@ -74,7 +74,7 @@ The Diver's class contains mostly HTTP handlers which reflect the entire protoco
 * /create_object - Constructs a new remote object.
 * /object - Dumps object's address, type name, fields, properties. Also allows pinning of the object for later use.
 * /invoke - Invokes a function on a remote pinned object.
-* /unpin - Unpins an object pinned with '/object'.
+* /unpin - Unpins an object. Every object that the Diver returns is pinned, and needs one unpin for each time it was returned.
 * /domains - Returns a list of domains in the remote app.
 * /types - Returns a list of all types within a specific remote assembly.
 * /die - Signal to the Diver to exit.

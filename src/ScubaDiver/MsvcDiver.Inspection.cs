@@ -14,15 +14,9 @@ namespace ScubaDiver
     /// <summary>Inspection commands for native (MSVC) targets</summary>
     public partial class MsvcDiver
     {
-        private readonly object _holdsLock = new();
-        /// <summary>The objects that the client holds, and how many times</summary>
-        private readonly Dictionary<ulong, int> _holds = new();
-        /// <summary>Objects that were pinned by a hold, so they are unpinned with the last one</summary>
-        private readonly HashSet<ulong> _pinnedByHolds = new();
-
         protected override string InspectionRuntimeName => "native";
 
-        #region Finding and holding objects
+        #region Finding objects
 
         protected override FindObjectsResponse FindObjects(FindObjectsRequest request)
         {
@@ -37,34 +31,20 @@ namespace ScubaDiver
                     response.Items.Add(ObjectOrRemoteAddress.FromToken(candidate.Address, candidate.Type));
             }
             foreach (ObjectOrRemoteAddress found in response.Items)
-                Hold(found);
+                PinForClient(found);
             return response;
         }
 
-        private void Hold(ObjectOrRemoteAddress o)
+        private void PinForClient(ObjectOrRemoteAddress o)
         {
-            if (!_freezer.IsFrozen(o.RemoteAddress))
+            if (!_freezer.TryPinAgain(o.RemoteAddress))
             {
                 MsvcType type = FindType(o.Type);
                 if (_offensiveGcInitError != null)
                     throw new InvalidOperationException("Objects can't be protected from deletion in this target", _offensiveGcInitError);
                 _freezer.Pin(o.RemoteAddress, type.TypeInfo);
-                lock (_holdsLock)
-                    _pinnedByHolds.Add(o.RemoteAddress);
             }
-            lock (_holdsLock)
-            {
-                _holds.TryGetValue(o.RemoteAddress, out int count);
-                _holds[o.RemoteAddress] = count + 1;
-            }
-            o.IsHeld = true;
-        }
-
-        /// <summary>Someone got this object by its address, and expects it to stay pinned after the holds end</summary>
-        private void KeepPinned(ulong address)
-        {
-            lock (_holdsLock)
-                _pinnedByHolds.Remove(address);
+            o.IsPinned = true;
         }
 
         private MsvcType FindType(string fullTypeName)
@@ -74,38 +54,9 @@ namespace ScubaDiver
                    ?? throw new TypeLoadException($"There is no single type that matches '{fullTypeName}'");
         }
 
-        protected override void Release(ObjectsRequest request)
-        {
-            foreach (ObjectOrRemoteAddress info in request.Objects)
-                ReleaseOne(info.RemoteAddress, all: false);
-        }
+        protected override bool Unpin(ulong address) => _freezer.Unpin(address);
 
-        protected override void ReleaseAllObjects()
-        {
-            List<ulong> addresses;
-            lock (_holdsLock)
-                addresses = _holds.Keys.ToList();
-            foreach (ulong address in addresses)
-                ReleaseOne(address, all: true);
-        }
-
-        private void ReleaseOne(ulong address, bool all)
-        {
-            lock (_holdsLock)
-            {
-                if (!_holds.TryGetValue(address, out int count))
-                    return;
-                if (!all && count > 1)
-                {
-                    _holds[address] = count - 1;
-                    return;
-                }
-                _holds.Remove(address);
-                if (!_pinnedByHolds.Remove(address))
-                    return;
-            }
-            _freezer.Unpin(address);
-        }
+        protected override void UnpinAll() => _freezer.UnpinAll();
 
         #endregion
 
@@ -130,7 +81,7 @@ namespace ScubaDiver
             ObjectOrRemoteAddress result = results.ReturnedObjectOrAddress;
             result.NativeType = returnType;
             if (result is { IsRemoteAddress: true, IsNull: false })
-                Hold(result);
+                PinForClient(result);
             return results;
         }
 
