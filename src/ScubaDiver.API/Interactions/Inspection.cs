@@ -28,9 +28,9 @@ namespace ScubaDiver.API.Interactions
         public List<ObjectOrRemoteAddress> Items { get; set; } = new();
     }
 
-    public class ObjectsRequest
+    public class UnpinRequest
     {
-        public List<ObjectOrRemoteAddress> Objects { get; set; } = new();
+        public List<ulong> Addresses { get; set; } = new();
     }
 
     public class ReadMembersRequest

@@ -6,6 +6,7 @@ using System.Reflection;
 using RemoteNET.Access;
 using RemoteNET.Internal.Extensions;
 using ScubaDiver.API;
+using ScubaDiver.API.Exceptions;
 using ScubaDiver.API.Interactions;
 using ScubaDiver.API.Utils;
 
@@ -90,6 +91,19 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
+        public void AnObjectNeedsOneUnpinForEachPin()
+        {
+            DiverCommunicator diver = Net.Communicator;
+            CandidateObject product = Net.QueryInstances($"{Ns}.Product").First();
+            ulong address = diver.DumpObject(product.Address, product.TypeFullName, pinObject: true, product.HashCode).PinnedAddress;
+            Assert.That(diver.DumpObject(address, product.TypeFullName, pinObject: true).PinnedAddress, Is.EqualTo(address));
+
+            Assert.That(diver.UnpinObject(address), Is.True);
+            Assert.That(diver.UnpinObject(address), Is.True);
+            Assert.That(() => diver.UnpinObject(address), Throws.TypeOf<RemoteException>());
+        }
+
+        [Test]
         public void FindsObjectsAndCounts()
         {
             var found = Net.GetRemoteObjects($"{Ns}.*", out int total, limit: 3);
@@ -116,6 +130,17 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
+        public void MembersAndItemsStayPinned()
+        {
+            ObjectOrRemoteAddress products = Net.ReadStaticMembers($"{Ns}.ShopState", members: new[] { "Products" }).Members[0].Value;
+            ObjectOrRemoteAddress first = Net.ReadItems(Net.GetRemoteObject(products), count: 1).Items.Single();
+            CollectInTarget();
+            Assert.That(Read(Net.GetRemoteObject(first), "Sku"), Is.EqualTo("KB-001"));
+            Assert.That(Find("Product", "Sku", "KB-001").RemoteToken, Is.EqualTo(first.RemoteAddress));
+            GC.KeepAlive(first);
+        }
+
+        [Test]
         public void ReadsPrivateStaticsAndPagesThroughCollections()
         {
             ObjectOrRemoteAddress products = Net.ReadStaticMembers($"{Ns}.ShopState", members: new[] { "Products" }).Members[0].Value;
@@ -125,12 +150,35 @@ namespace RemoteNET.RegressionTests
             Assert.That(Read(Net.GetRemoteObject(page.Items[0]), "Sku"), Is.EqualTo("MS-002"));
         }
 
+        private void CollectInTarget() => Net.GetRemoteType("System.GC").GetMethod("Collect", Type.EmptyTypes)!.Invoke(null, Array.Empty<object>());
+
+        [Test]
+        public void AnObjectStaysPinnedUntilItsLastProxyIsReleased()
+        {
+            RemoteObject first = Net.GetRemoteObjects($"{Ns}.Product", limit: 1).Single();
+            RemoteObject second = Net.GetRemoteObjects($"{Ns}.Product", limit: 1).Single();
+            Assert.That(second.RemoteToken, Is.EqualTo(first.RemoteToken));
+            // Arguments are found by their address, which only works for pinned objects
+            MethodInfo equals = Net.GetRemoteType("System.Object").GetMethod("ReferenceEquals")!;
+            object Use() => equals.Invoke(null, new object[] { second, second })!;
+
+            first.Release();
+            first.Release();
+            Thread.Sleep(2000); // The diver is told about a second later
+            CollectInTarget();
+            Assert.That(Use(), Is.EqualTo(true));
+
+            second.Release();
+            Thread.Sleep(2000);
+            Assert.That(() => Use(), Throws.Exception);
+        }
+
         [Test]
         public void FindsTextAsObjects()
         {
             RemoteObject text = Net.GetRemoteObjects("System.String", limit: 5).First();
             Assert.That(text.TypeFullName, Is.EqualTo("System.String"));
-            Assert.That(text.ToOora().Handle, Is.Not.Zero);
+            Assert.That(text.ToOora().IsPinned, Is.True);
         }
 
         [Test]
