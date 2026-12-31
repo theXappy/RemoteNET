@@ -23,8 +23,6 @@ namespace ScubaDiver.API.Interactions.Dumps
         /// Address when the item was freezed at when pinning. This address won't change until unpinning.
         /// </summary>
         public ulong PinnedAddress { get; set; }
-        /// <summary>.NET targets: see <see cref="ObjectOrRemoteAddress.Handle"/></summary>
-        public long Handle { get; set; }
         public string Type { get; set; }
         public string PrimitiveValue { get; set; }
         /// <summary>
