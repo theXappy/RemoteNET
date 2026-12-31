@@ -15,8 +15,8 @@ namespace ScubaDiver
     public partial class MsvcDiver
     {
         private readonly object _holdsLock = new();
-        /// <summary>For each session: the objects it holds, and how many times</summary>
-        private readonly Dictionary<string, Dictionary<ulong, int>> _holds = new();
+        /// <summary>The objects that the client holds, and how many times</summary>
+        private readonly Dictionary<ulong, int> _holds = new();
         /// <summary>Objects that were pinned by a hold, so they are unpinned with the last one</summary>
         private readonly HashSet<ulong> _pinnedByHolds = new();
 
@@ -37,11 +37,11 @@ namespace ScubaDiver
                     response.Items.Add(ObjectOrRemoteAddress.FromToken(candidate.Address, candidate.Type));
             }
             foreach (ObjectOrRemoteAddress found in response.Items)
-                Hold(request.Session, found);
+                Hold(found);
             return response;
         }
 
-        private void Hold(string session, ObjectOrRemoteAddress o)
+        private void Hold(ObjectOrRemoteAddress o)
         {
             if (!_freezer.IsFrozen(o.RemoteAddress))
             {
@@ -54,10 +54,8 @@ namespace ScubaDiver
             }
             lock (_holdsLock)
             {
-                if (!_holds.TryGetValue(session, out var held))
-                    _holds[session] = held = new Dictionary<ulong, int>();
-                held.TryGetValue(o.RemoteAddress, out int count);
-                held[o.RemoteAddress] = count + 1;
+                _holds.TryGetValue(o.RemoteAddress, out int count);
+                _holds[o.RemoteAddress] = count + 1;
             }
             o.IsHeld = true;
         }
@@ -79,33 +77,31 @@ namespace ScubaDiver
         protected override void Release(ObjectsRequest request)
         {
             foreach (ObjectOrRemoteAddress info in request.Objects)
-                ReleaseOne(request.Session, info.RemoteAddress, all: false);
+                ReleaseOne(info.RemoteAddress, all: false);
         }
 
-        protected override void ReleaseAll(string session)
+        protected override void ReleaseAllObjects()
         {
             List<ulong> addresses;
             lock (_holdsLock)
-                addresses = _holds.TryGetValue(session, out var held) ? held.Keys.ToList() : new List<ulong>();
+                addresses = _holds.Keys.ToList();
             foreach (ulong address in addresses)
-                ReleaseOne(session, address, all: true);
-            lock (_holdsLock)
-                _holds.Remove(session);
+                ReleaseOne(address, all: true);
         }
 
-        private void ReleaseOne(string session, ulong address, bool all)
+        private void ReleaseOne(ulong address, bool all)
         {
             lock (_holdsLock)
             {
-                if (!_holds.TryGetValue(session, out var held) || !held.TryGetValue(address, out int count))
+                if (!_holds.TryGetValue(address, out int count))
                     return;
                 if (!all && count > 1)
                 {
-                    held[address] = count - 1;
+                    _holds[address] = count - 1;
                     return;
                 }
-                held.Remove(address);
-                if (_holds.Values.Any(other => other.ContainsKey(address)) || !_pinnedByHolds.Remove(address))
+                _holds.Remove(address);
+                if (!_pinnedByHolds.Remove(address))
                     return;
             }
             _freezer.Unpin(address);
@@ -141,7 +137,7 @@ namespace ScubaDiver
             ObjectOrRemoteAddress result = results.ReturnedObjectOrAddress;
             result.NativeType = returnType;
             if (result is { IsRemoteAddress: true, IsNull: false })
-                Hold(request.Session, result);
+                Hold(result);
             return results;
         }
 
