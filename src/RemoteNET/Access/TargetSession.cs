@@ -43,9 +43,11 @@ namespace RemoteNET.Access
     /// </summary>
     public abstract class TargetSession : IDisposable
     {
+        private const int AliveCheckMs = 5000;
+
         private readonly AttachedProcessMessage _target;
+        private Timer _aliveCheck;
         private int _disposed;
-        private int _lost;
 
         public int ProcessId => _target.Id;
         public string ProcessName => _target.Name;
@@ -114,9 +116,7 @@ namespace RemoteNET.Access
             if (IsNativeTarget && Native == null)
                 throw new ConnectException(ConnectProblem.NoAnswer, "The native side of the diver didn't answer in time");
 
-            Watch(Managed.Communicator);
-            if (Native != null)
-                Watch(Native.Communicator);
+            _aliveCheck = new Timer(_ => CheckAlive(), null, AliveCheckMs, Timeout.Infinite);
         }
 
         private static bool HasNativeDiver(HelloResponse managed) =>
@@ -131,6 +131,8 @@ namespace RemoteNET.Access
             try
             {
                 hello = communicator.Request<HelloResponse>("hello");
+                // A previous client may have crashed
+                communicator.ReleaseAll();
                 if (communicator.RegisterClient())
                     return communicator;
                 communicator.Dispose();
@@ -144,21 +146,27 @@ namespace RemoteNET.Access
             }
         }
 
-        /// <summary>Notices when one side of the diver stops answering</summary>
-        private void Watch(DiverCommunicator communicator)
+        private void CheckAlive()
         {
-            communicator.Lost += OnLost;
-            communicator.KeepAlive();
-        }
-
-        private void OnLost(Exception ex)
-        {
-            if (_disposed != 0 || Interlocked.Exchange(ref _lost, 1) != 0)
+            // A side has no communicator when it was disposed on its own
+            if (Managed.Communicator?.CheckAliveness() != false && Native?.Communicator?.CheckAliveness() != false)
+            {
+                try
+                {
+                    _aliveCheck.Change(AliveCheckMs, Timeout.Infinite);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The session was disposed meanwhile
+                }
+                return;
+            }
+            if (_disposed != 0)
                 return;
             string reason;
             try
             {
-                reason = HasEnded() ? "The process has ended" : "The process stopped answering: " + ex.Message;
+                reason = HasEnded() ? "The process has ended" : "The process stopped answering";
             }
             catch (Exception)
             {
@@ -171,6 +179,7 @@ namespace RemoteNET.Access
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
+            _aliveCheck?.Dispose();
             Managed?.Dispose();
             Native?.Dispose();
             Memory.Dispose();
