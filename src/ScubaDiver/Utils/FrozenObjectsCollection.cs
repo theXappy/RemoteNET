@@ -7,7 +7,8 @@ using System.Runtime.InteropServices;
 namespace ScubaDiver;
 
 /// <summary>
-/// Keeps objects at a fixed address, so the address can be used to refer to them.
+/// Keeps objects at a fixed address, so the address can be used to refer to them. An object can be pinned several
+/// times, and then needs as many calls to <see cref="Unpin"/>.
 /// </summary>
 public class FrozenObjectsCollection
 {
@@ -26,9 +27,15 @@ public class FrozenObjectsCollection
     private static readonly MethodInfo _setHandleTarget =
         typeof(GCHandle).GetMethod("InternalSet", BindingFlags.Static | BindingFlags.NonPublic);
 
+    private sealed class Pinned
+    {
+        public GCHandle Handle;
+        public int Count;
+    }
+
     private readonly object _lock = new object();
     private readonly Dictionary<object, ulong> _addresses = new(new ReferenceComparer());
-    private readonly Dictionary<ulong, GCHandle> _handles = new();
+    private readonly Dictionary<ulong, Pinned> _pinned = new();
 
     /// <summary>
     /// Return the address where an object is pinned. If the object isn't pinned, false is returned.
@@ -44,13 +51,14 @@ public class FrozenObjectsCollection
     {
         lock (_lock)
         {
-            if (_addresses.TryGetValue(o, out ulong address))
-                return address;
-
-            GCHandle handle = AllocPinned(o);
-            address = GetAddress(o);
-            _addresses[o] = address;
-            _handles[address] = handle;
+            if (!_addresses.TryGetValue(o, out ulong address))
+            {
+                GCHandle handle = AllocPinned(o);
+                address = GetAddress(o);
+                _addresses[o] = address;
+                _pinned[address] = new Pinned { Handle = handle };
+            }
+            _pinned[address].Count++;
             return address;
         }
     }
@@ -59,26 +67,28 @@ public class FrozenObjectsCollection
     {
         lock (_lock)
         {
-            bool found = _handles.TryGetValue(addr, out GCHandle handle);
-            o = found ? handle.Target : null;
+            bool found = _pinned.TryGetValue(addr, out Pinned pinned);
+            o = found ? pinned.Handle.Target : null;
             return found;
         }
     }
 
     /// <summary>
-    /// Unpins an object
+    /// Takes back one <see cref="Pin"/>. The object can move and be collected after the last one
     /// </summary>
     /// <returns>True if it was pinned, false if not.</returns>
     public bool Unpin(ulong objAddress)
     {
         lock (_lock)
         {
-            if (!_handles.TryGetValue(objAddress, out GCHandle handle))
+            if (!_pinned.TryGetValue(objAddress, out Pinned pinned))
                 return false;
+            if (--pinned.Count > 0)
+                return true;
 
-            _addresses.Remove(handle.Target);
-            _handles.Remove(objAddress);
-            handle.Free();
+            _addresses.Remove(pinned.Handle.Target);
+            _pinned.Remove(objAddress);
+            pinned.Handle.Free();
             return true;
         }
     }
@@ -87,9 +97,9 @@ public class FrozenObjectsCollection
     {
         lock (_lock)
         {
-            foreach (GCHandle handle in _handles.Values)
-                handle.Free();
-            _handles.Clear();
+            foreach (Pinned pinned in _pinned.Values)
+                pinned.Handle.Free();
+            _pinned.Clear();
             _addresses.Clear();
         }
     }
