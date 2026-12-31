@@ -13,16 +13,7 @@ namespace ScubaDiver.API.Interactions
         public List<string> Features { get; set; }
     }
 
-    /// <summary>
-    /// Everything a client holds in the target (objects, observers, rules) belongs to its session, and is released
-    /// when the session ends or stops sending requests.
-    /// </summary>
-    public class SessionRequest
-    {
-        public string Session { get; set; }
-    }
-
-    public class FindObjectsRequest : SessionRequest
+    public class FindObjectsRequest
     {
         /// <summary>Full type name. '*' matches any text</summary>
         public string TypeFilter { get; set; }
@@ -37,12 +28,12 @@ namespace ScubaDiver.API.Interactions
         public List<ObjectOrRemoteAddress> Items { get; set; } = new();
     }
 
-    public class ObjectsRequest : SessionRequest
+    public class ObjectsRequest
     {
         public List<ObjectOrRemoteAddress> Objects { get; set; } = new();
     }
 
-    public class ReadMembersRequest : SessionRequest
+    public class ReadMembersRequest
     {
         /// <summary>Objects to read from. A <see cref="ObjectOrRemoteAddress.IsType"/> reads static members</summary>
         public List<ObjectOrRemoteAddress> Targets { get; set; } = new();
@@ -74,7 +65,7 @@ namespace ScubaDiver.API.Interactions
         public List<ObjectMembers> Results { get; set; } = new();
     }
 
-    public class ReadItemsRequest : SessionRequest
+    public class ReadItemsRequest
     {
         public ObjectOrRemoteAddress Target { get; set; }
         public int Offset { get; set; }
@@ -110,7 +101,7 @@ namespace ScubaDiver.API.Interactions
         };
     }
 
-    public class ObserveRequest : SessionRequest
+    public class ObserveRequest
     {
         public List<ObserveTarget> Methods { get; set; } = new();
         /// <summary>Extra values to read during the call, like "this.Name" or "arg0.Total" (managed targets)</summary>
@@ -132,13 +123,13 @@ namespace ScubaDiver.API.Interactions
         public List<ObserveResult> Results { get; set; } = new();
     }
 
-    public class TokensRequest : SessionRequest
+    public class TokensRequest
     {
-        /// <summary>Empty means all of the session's tokens</summary>
+        /// <summary>Empty means all</summary>
         public List<int> Tokens { get; set; } = new();
     }
 
-    public class PollCallsRequest : SessionRequest
+    public class PollCallsRequest
     {
         public int Max { get; set; } = 1000;
         /// <summary>How long to wait for the first call</summary>
@@ -156,8 +147,8 @@ namespace ScubaDiver.API.Interactions
         public double DurationUs { get; set; } = -1;
         /// <summary>False when the call ended without returning (an exception), or can't be followed to its end</summary>
         public bool Returned { get; set; }
-        /// <summary>The session whose request caused this call, if any</summary>
-        public string CausedBy { get; set; }
+        /// <summary>One of our own requests caused this call</summary>
+        public bool ByClient { get; set; }
         public ObjectOrRemoteAddress This { get; set; }
         public List<ObjectOrRemoteAddress> Args { get; set; }
         public ObjectOrRemoteAddress Result { get; set; }
@@ -168,7 +159,7 @@ namespace ScubaDiver.API.Interactions
     public class PollCallsResponse
     {
         public List<CallRecord> Calls { get; set; } = new();
-        /// <summary>Calls lost since the session started, because they came faster than they were read</summary>
+        /// <summary>Calls lost since we connected, because they came faster than they were read</summary>
         public long Dropped { get; set; }
     }
 
@@ -184,7 +175,7 @@ namespace ScubaDiver.API.Interactions
     /// <summary>
     /// Changes calls inside the target, without a round trip to the client. All conditions must hold.
     /// </summary>
-    public class AddRuleRequest : SessionRequest
+    public class AddRuleRequest
     {
         public const string Skip = "skip";
         public const string ReplaceResult = "result";

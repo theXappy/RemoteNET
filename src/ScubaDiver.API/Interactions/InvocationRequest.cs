@@ -3,7 +3,7 @@
 namespace ScubaDiver.API.Interactions
 {
 
-    public class InvocationRequest : SessionRequest
+    public class InvocationRequest
     {
         public ulong ObjAddress { get; set; }
         /// <summary>

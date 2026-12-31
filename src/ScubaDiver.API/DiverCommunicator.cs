@@ -25,8 +25,7 @@ using ScubaDiver.API.Utils;
 namespace ScubaDiver.API
 {
     /// <summary>
-    /// Communicates with a diver in a remote process. What our session holds there is released when the communicator is
-    /// disposed, or when this process ends.
+    /// Communicates with a diver in a remote process
     /// </summary>
     public class DiverCommunicator : IDisposable
     {
@@ -42,21 +41,12 @@ namespace ScubaDiver.API
         private int _timeout;
         private IPAddress _localAddress;
 
-        private const int KeepAliveMs = 5000;
-
         private readonly ConcurrentQueue<ObjectOrRemoteAddress> _toRelease = new();
-        private readonly object _sessionLock = new();
-        private Timer? _keepAlive;
+        private int _releasing;
+        private bool _holds;
         private bool _disposed;
-        private int _lost;
 
         private static readonly AsyncLocal<CancellationToken> _cancellation = new();
-
-        /// <summary>Compare with <see cref="CallRecord.CausedBy"/> to recognize calls that this client made itself</summary>
-        public string SessionId { get; } = Guid.NewGuid().ToString("N");
-
-        /// <summary>Raised once, when the diver stops answering. Only noticed after the first request of the session</summary>
-        public event Action<Exception>? Lost;
 
         /// <summary>
         /// Requests made by the current flow of code stop waiting for the diver when <paramref name="token"/> is
@@ -159,52 +149,41 @@ namespace ScubaDiver.API
             return JsonConvert.DeserializeObject<TResponse>(response);
         }
 
-        /// <summary>Sends a request that belongs to our session. From the first one on, the session is kept alive</summary>
-        /// <exception cref="RemoteException">The diver reported an error</exception>
-        public TResponse Request<TResponse>(string path, SessionRequest request) where TResponse : class
+        /// <summary>Like <see cref="Request{TResponse}"/>, for what makes the diver hold objects or hooks for us. Disposing releases them</summary>
+        public TResponse RequestAndHold<TResponse>(string path, object body) where TResponse : class
         {
-            lock (_sessionLock)
-            {
-                if (_disposed)
-                    throw new ObjectDisposedException(nameof(DiverCommunicator));
-                _keepAlive ??= new Timer(_ => TryKeepAlive(), null, KeepAliveMs, Timeout.Infinite);
-            }
-            request.Session = SessionId;
-            return Request<TResponse>(path, (object)request);
+            _holds = true;
+            return Request<TResponse>(path, body);
         }
 
-        /// <summary>Lets the diver release an object that we no longer use, together with the next sign of life</summary>
-        public void ReleaseLater(ObjectOrRemoteAddress held) => _toRelease.Enqueue(held);
-
-        /// <summary>Tells the diver that we're still here. Happens by itself every few seconds</summary>
-        public void KeepAlive()
+        /// <summary>Lets the diver release an object that we no longer use, soon and together with others</summary>
+        public void ReleaseLater(ObjectOrRemoteAddress held)
         {
+            _toRelease.Enqueue(held);
+            if (Interlocked.Exchange(ref _releasing, 1) == 0)
+                Task.Delay(1000).ContinueWith(_ => ReleaseQueued());
+        }
+
+        private void ReleaseQueued()
+        {
+            Interlocked.Exchange(ref _releasing, 0);
             List<ObjectOrRemoteAddress> released = new();
             while (_toRelease.TryDequeue(out ObjectOrRemoteAddress next))
                 released.Add(next);
-            if (released.Count > 0)
-                Request<object>("release", new ObjectsRequest { Objects = released });
-            else
-                Request<object>("session_ping", new SessionRequest());
-        }
-
-        private void TryKeepAlive()
-        {
+            if (_disposed || released.Count == 0)
+                return;
             try
             {
-                KeepAlive();
+                Request<object>("release", new ObjectsRequest { Objects = released });
             }
-            catch (Exception ex)
+            catch
             {
-                if (!_disposed && Interlocked.Exchange(ref _lost, 1) == 0)
-                    Lost?.Invoke(ex);
-            }
-            lock (_sessionLock)
-            {
-                if (!_disposed)
-                    _keepAlive!.Change(KeepAliveMs, Timeout.Infinite);
+                // The target may be gone
             }
         }
+
+        /// <summary>Makes the diver drop all that it keeps for its client. It has one client at a time</summary>
+        public void ReleaseAll() => Request<object>("release_all");
 
         /// <summary>Starts to listen for calls from the diver, at the address that our connection to it comes from</summary>
         private void OpenCallbacks()
@@ -668,30 +647,20 @@ namespace ScubaDiver.API
             }
         }
 
-        private void EndSession()
-        {
-            lock (_sessionLock)
-            {
-                if (_disposed)
-                    return;
-                _disposed = true;
-                _keepAlive?.Dispose();
-            }
-            if (_keepAlive == null)
-                return;
-            try
-            {
-                Request<object>("session_end", (object)new SessionRequest { Session = SessionId });
-            }
-            catch
-            {
-                // The target may be gone
-            }
-        }
-
         public void Dispose()
         {
-            EndSession();
+            _disposed = true;
+            if (_holds)
+            {
+                try
+                {
+                    ReleaseAll();
+                }
+                catch
+                {
+                    // The target may be gone
+                }
+            }
             if (_httpClient != null)
             {
                 try
