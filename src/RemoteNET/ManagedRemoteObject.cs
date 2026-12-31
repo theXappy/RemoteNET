@@ -17,25 +17,18 @@ namespace RemoteNET
 
         private readonly RemoteApp _app;
         private RemoteObjectRef _ref;
-        /// <summary>Set for objects that came from a request about many: they are only pinned and dumped when needed</summary>
+        /// <summary>Set for objects that came from a request about many: they are only dumped when needed</summary>
         private readonly ObjectOrRemoteAddress _found;
-        private bool _isHeld;
-        private ManagedRemoteObject _pinned;
+        private ManagedRemoteObject _dumped;
         private Type _type = null;
 
         private readonly Dictionary<Delegate, DiverCommunicator.LocalEventCallback> _eventCallbacksAndProxies;
 
-        private RemoteObjectRef Ref => _ref ?? (_pinned ??= ((ManagedRemoteApp)_app).Pin(_found))._ref;
+        private RemoteObjectRef Ref => _ref ?? (_dumped ??= ((ManagedRemoteApp)_app).GetRemoteObject(_found.RemoteAddress, _found.Type))._ref;
 
-        public override ulong RemoteToken => Ref.Token;
+        public override ulong RemoteToken => _found?.RemoteAddress ?? _ref.Token;
         public override string TypeFullName => _found?.Type ?? _ref.GetTypeDump().FullTypeName;
-        public override ObjectOrRemoteAddress ToOora() => _found ?? new ObjectOrRemoteAddress
-        {
-            IsRemoteAddress = true,
-            RemoteAddress = _ref.Token,
-            Type = TypeFullName,
-            Handle = _ref.RemoteObjectInfo.Handle
-        };
+        public override ObjectOrRemoteAddress ToOora() => _found ?? ObjectOrRemoteAddress.FromToken(_ref.Token, TypeFullName);
 
         internal ManagedRemoteObject(RemoteObjectRef reference, RemoteApp remoteApp)
         {
@@ -48,8 +41,6 @@ namespace RemoteNET
         internal ManagedRemoteObject(ObjectOrRemoteAddress found, RemoteApp remoteApp) : this((RemoteObjectRef)null, remoteApp)
         {
             _found = found;
-            // Ours to release now. Another proxy of the same result must not do it again
-            (_isHeld, found.IsHeld) = (found.IsHeld, false);
         }
 
         /// <summary>
@@ -93,17 +84,10 @@ namespace RemoteNET
         }
 
 
-        public override void Release()
-        {
-            if (!_isHeld)
-                return;
-            _isHeld = false;
-            _app.Communicator?.ReleaseLater(_found);
-        }
+        public override void Release() => _found?.Unpin();
 
         ~ManagedRemoteObject()
         {
-            Release();
             try
             {
                 _ref?.RemoteRelease();
