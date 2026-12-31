@@ -23,11 +23,9 @@ namespace ScubaDiver
         private const BindingFlags Declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
                                               BindingFlags.Static | BindingFlags.DeclaredOnly;
 
-        private readonly HandleTable _handles = new();
-
         protected override string InspectionRuntimeName => "managed";
 
-        #region Finding and holding objects
+        #region Finding objects
 
         protected override FindObjectsResponse FindObjects(FindObjectsRequest request)
         {
@@ -60,7 +58,7 @@ namespace ScubaDiver
                 if (found.Count < request.Limit)
                     found.Add(_converter.ConvertFromIntPtr(candidate.Address, candidate.Type.MethodTable));
             }
-            response.Items = found.Select(o => Hold(o, DescribeObject(o))).ToList();
+            response.Items = found.Select(DescribeObject).ToList();
             return response;
         }
 
@@ -85,18 +83,6 @@ namespace ScubaDiver
             }
         }
 
-        private ObjectOrRemoteAddress DescribeAndHold(object o) => Hold(o, Describe(o));
-
-        private ObjectOrRemoteAddress Hold(object o, ObjectOrRemoteAddress described)
-        {
-            if (described.Handle != 0)
-            {
-                _handles.Hold(o);
-                described.IsHeld = true;
-            }
-            return described;
-        }
-
         /// <summary>Reflection writes "List`1[[...]]" where ClrMD writes "List&lt;...&gt;"</summary>
         private static string ToClrMdName(string filter)
         {
@@ -104,13 +90,9 @@ namespace ScubaDiver
             return tick < 0 ? filter : filter.Substring(0, tick) + "<*>";
         }
 
-        protected override void Release(ObjectsRequest request)
-        {
-            foreach (ObjectOrRemoteAddress info in request.Objects)
-                _handles.Release(info.Handle);
-        }
+        protected override bool Unpin(ulong address) => _freezer.Unpin(address);
 
-        protected override void ReleaseAllObjects() => _handles.ReleaseAll();
+        protected override void UnpinAll() => _freezer.UnpinAll();
 
         #endregion
 
@@ -134,13 +116,7 @@ namespace ScubaDiver
         private ObjectOrRemoteAddress DescribeObject(object value)
         {
             Type type = value.GetType();
-            ObjectOrRemoteAddress info = new()
-            {
-                IsRemoteAddress = true,
-                Type = type.FullName,
-                Assembly = type.Assembly.GetName().Name,
-                Handle = _handles.HandleOf(value)
-            };
+            ObjectOrRemoteAddress info = PinForClient(value);
             // Only types of the runtime itself, whose code is known to be safe to call
             if (value is Array array)
                 info.Count = array.Length;
@@ -170,10 +146,8 @@ namespace ScubaDiver
                 value = Resolve(info);
             else if (!info.IsRemoteAddress)
                 value = ParsePrimitive(info, wanted == null ? null : Nullable.GetUnderlyingType(wanted) ?? wanted);
-            else if (info.Handle != 0)
-                value = _handles.Get(info.Handle);
             else if (!_freezer.TryGetPinnedObject(info.RemoteAddress, out value))
-                throw new InvalidOperationException($"No pinned object at 0x{info.RemoteAddress:X}");
+                throw new InvalidOperationException($"No pinned object at 0x{info.RemoteAddress:X}. It was already released");
 
             if (wanted != null && !wanted.IsInstanceOfType(value))
                 throw new InvalidCastException($"{value.GetType().FullName} can't be used as {wanted.FullName}");
@@ -392,7 +366,7 @@ namespace ScubaDiver
                         response.HasMore = true;
                         break;
                     }
-                    response.Items.Add(DescribeAndHold(enumerator.Current));
+                    response.Items.Add(Describe(enumerator.Current));
                 }
             }
             finally
@@ -436,8 +410,7 @@ namespace ScubaDiver
 
             if (method is MethodInfo info && info.ReturnType == typeof(void))
                 return new InvocationResults { VoidReturnType = true };
-            // Often nothing in the target refers to a result, so it's held until the client releases it
-            return new InvocationResults { ReturnedObjectOrAddress = DescribeAndHold(result) };
+            return new InvocationResults { ReturnedObjectOrAddress = Describe(result) };
         }
 
         private (MethodBase Method, object[] Args) ChooseOverload(Type type, bool isStatic, InvocationRequest request)
@@ -495,7 +468,7 @@ namespace ScubaDiver
                     if (best == null || score > best.Value.Score)
                         best = (candidate, args, score);
                 }
-                catch (Exception ex) when (ex is not ObjectGoneException)
+                catch (Exception ex)
                 {
                     problem = ex.GetBaseException().Message;
                 }
@@ -587,7 +560,7 @@ namespace ScubaDiver
         protected override object ToResult(ObserveTarget method, ObjectOrRemoteAddress value) =>
             ToObject(value, (ResolveMethod(method) as MethodInfo)?.ReturnType);
 
-        protected override ulong AddressForHook(ObjectOrRemoteAddress instance) =>
+        protected override ulong PinForHook(ObjectOrRemoteAddress instance) =>
             instance == null || instance.IsNull ? 0 : _freezer.Pin(ToObject(instance, null));
 
         protected override string RiskOfHooking(ObserveTarget method)

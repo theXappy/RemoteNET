@@ -8,7 +8,7 @@ namespace RemoteNET;
 
 public abstract class RemoteObject
 {
-    /// <summary>The address. Reading it pins the object, if it isn't yet</summary>
+    /// <summary>The address. It stays the same as long as we use the object</summary>
     public abstract ulong RemoteToken { get; }
     /// <summary>Known without asking the target, unlike <see cref="GetRemoteType"/></summary>
     public abstract string TypeFullName { get; }
@@ -16,8 +16,7 @@ public abstract class RemoteObject
     public abstract ObjectOrRemoteAddress ToOora();
 
     /// <summary>
-    /// Stops keeping an object from a request about many alive, without waiting for this proxy to be collected.
-    /// Pinned objects stay as they are
+    /// Unpins an object from a request about many, without waiting for this proxy to be collected
     /// </summary>
     public abstract void Release();
 
