@@ -96,6 +96,19 @@ namespace RemoteNET.RegressionTests
             Net.GetRemoteObject(Net.Invoke(target, method, args).ReturnedObjectOrAddress!);
 
         [Test]
+        public void AnObjectNeedsOneUnpinForEachPin()
+        {
+            DiverCommunicator diver = Net.Communicator;
+            CandidateObject product = Net.QueryInstances($"{Ns}.Product").First();
+            ulong address = diver.DumpObject(product.Address, product.TypeFullName, pinObject: true, product.HashCode).PinnedAddress;
+            Assert.That(diver.DumpObject(address, product.TypeFullName, pinObject: true).PinnedAddress, Is.EqualTo(address));
+
+            Assert.That(diver.UnpinObject(address), Is.True);
+            Assert.That(diver.UnpinObject(address), Is.True);
+            Assert.That(() => diver.UnpinObject(address), Throws.TypeOf<RemoteException>());
+        }
+
+        [Test]
         public void FindsObjectsAndCounts()
         {
             var found = Net.GetRemoteObjects($"{Ns}.*", out int total, limit: 3);
@@ -112,7 +125,7 @@ namespace RemoteNET.RegressionTests
             for (int i = 0; i < 3; i++)
                 Net.InvokeStatic("System.GC", null, "Collect");
             Assert.That(Read(mouse, "Title"), Is.EqualTo("Wireless Mouse"));
-            Assert.That(Find("Product", "Sku", "MS-002").ToOora().Handle, Is.EqualTo(mouse.ToOora().Handle));
+            Assert.That(Find("Product", "Sku", "MS-002").RemoteToken, Is.EqualTo(mouse.RemoteToken));
         }
 
         [Test]
@@ -129,6 +142,17 @@ namespace RemoteNET.RegressionTests
             Assert.That(Plain(withGetters[0].Value), Is.EqualTo(1));
             Assert.That(Plain(withGetters[1].Value), Is.EqualTo(1));
             Assert.That(withGetters[2].Error, Does.Contain("Nope"));
+        }
+
+        [Test]
+        public void MembersAndItemsStayPinned()
+        {
+            ObjectOrRemoteAddress products = Net.ReadStaticMembers($"{Ns}.ShopState", members: new[] { "Products" }).Members[0].Value;
+            ObjectOrRemoteAddress first = Net.ReadItems(Net.GetRemoteObject(products), count: 1).Items.Single();
+            CollectInTarget();
+            Assert.That(Read(Net.GetRemoteObject(first), "Sku"), Is.EqualTo("KB-001"));
+            Assert.That(Find("Product", "Sku", "KB-001").RemoteToken, Is.EqualTo(first.RemoteAddress));
+            GC.KeepAlive(first);
         }
 
         [Test]
@@ -199,12 +223,35 @@ namespace RemoteNET.RegressionTests
             Assert.That(Session.Memory.Read(address, 64), Has.Some.Not.EqualTo(0));
         }
 
+        private void CollectInTarget() => Net.GetRemoteType("System.GC").GetMethod("Collect", Type.EmptyTypes)!.Invoke(null, Array.Empty<object>());
+
+        [Test]
+        public void AnObjectStaysPinnedUntilItsLastProxyIsReleased()
+        {
+            RemoteObject first = Net.GetRemoteObjects($"{Ns}.Product", limit: 1).Single();
+            RemoteObject second = Net.GetRemoteObjects($"{Ns}.Product", limit: 1).Single();
+            Assert.That(second.RemoteToken, Is.EqualTo(first.RemoteToken));
+            // Arguments are found by their address, which only works for pinned objects
+            MethodInfo equals = Net.GetRemoteType("System.Object").GetMethod("ReferenceEquals")!;
+            object Use() => equals.Invoke(null, new object[] { second, second })!;
+
+            first.Release();
+            first.Release();
+            Thread.Sleep(2000); // The diver is told about a second later
+            CollectInTarget();
+            Assert.That(Use(), Is.EqualTo(true));
+
+            second.Release();
+            Thread.Sleep(2000);
+            Assert.That(() => Use(), Throws.Exception);
+        }
+
         [Test]
         public void FindsTextAsObjects()
         {
             RemoteObject text = Net.GetRemoteObjects("System.String", limit: 5).First();
             Assert.That(text.TypeFullName, Is.EqualTo("System.String"));
-            Assert.That(text.ToOora().Handle, Is.Not.Zero);
+            Assert.That(text.ToOora().IsPinned, Is.True);
         }
 
         [Test]
@@ -230,7 +277,7 @@ namespace RemoteNET.RegressionTests
             const string type = $"{Ns}.Product";
             int before = Net.CountInstances(type);
             CreateAndForget();
-            Assert.That(Net.CountInstances(type), Is.GreaterThanOrEqualTo(before + 50), "Held while we have proxies or haven't released them");
+            Assert.That(Net.CountInstances(type), Is.GreaterThanOrEqualTo(before + 50), "Pinned while we have proxies or haven't released them");
             GC.Collect();
             GC.WaitForPendingFinalizers();
             Assert.That(() =>

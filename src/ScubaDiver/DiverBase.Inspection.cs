@@ -38,7 +38,12 @@ namespace ScubaDiver
                 return JsonConvert.SerializeObject(Ok);
             };
             Handle<FindObjectsRequest>("/find_objects", FindObjects);
-            Handle<ObjectsRequest>("/release", req => { Release(req); return Ok; });
+            Handle<UnpinRequest>("/unpin_many", req =>
+            {
+                foreach (ulong address in req.Addresses)
+                    Unpin(address);
+                return Ok;
+            });
             Handle<ReadMembersRequest>("/read_members", ReadMembers);
             Handle<ReadItemsRequest>("/read_items", ReadItems);
         }
@@ -59,8 +64,8 @@ namespace ScubaDiver
 
         protected abstract string InspectionRuntimeName { get; }
         protected abstract FindObjectsResponse FindObjects(FindObjectsRequest request);
-        protected abstract void Release(ObjectsRequest request);
-        protected abstract void ReleaseAllObjects();
+        protected abstract bool Unpin(ulong address);
+        protected abstract void UnpinAll();
         protected virtual ReadMembersResponse ReadMembers(ReadMembersRequest request) => throw NotForThisRuntime();
         protected virtual ReadItemsResponse ReadItems(ReadItemsRequest request) => throw NotForThisRuntime();
 
@@ -71,7 +76,7 @@ namespace ScubaDiver
         /// <summary>The client is done, or a new one starts and the previous one may have crashed</summary>
         private void ReleaseAll()
         {
-            ReleaseAllObjects();
+            UnpinAll();
         }
 
         protected static ObjectOrRemoteAddress DescribePrimitive(object value)

@@ -8,7 +8,7 @@ namespace ScubaDiver.API.Interactions
         public ulong ObjAddress { get; set; }
         /// <summary>
         /// Instead of an address and type: an object or a type. The arguments are then converted to what the method
-        /// takes, and a returned object is held for the session instead of pinned
+        /// takes, and a returned object stays pinned until we unpin it
         /// </summary>
         public ObjectOrRemoteAddress Target { get; set; }
         /// <summary>Optional. Full names, to choose between overloads</summary>

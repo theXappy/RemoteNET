@@ -19,7 +19,6 @@ public class UnmanagedRemoteObject : RemoteObject
     private RemoteObjectRef _ref;
     /// <summary>Set for objects that came from a request about many: their type is only dumped when needed</summary>
     private readonly ObjectOrRemoteAddress _found;
-    private bool _isHeld;
     private Type _type = null;
 
     private readonly Dictionary<Delegate, DiverCommunicator.LocalEventCallback> _eventCallbacksAndProxies;
@@ -41,22 +40,9 @@ public class UnmanagedRemoteObject : RemoteObject
     internal UnmanagedRemoteObject(ObjectOrRemoteAddress found, RemoteApp remoteApp) : this((RemoteObjectRef)null, remoteApp)
     {
         _found = found;
-        // Ours to release now. Another proxy of the same result must not do it again
-        (_isHeld, found.IsHeld) = (found.IsHeld, false);
     }
 
-    public override void Release()
-    {
-        if (!_isHeld)
-            return;
-        _isHeld = false;
-        _app.Communicator?.ReleaseLater(_found);
-    }
-
-    ~UnmanagedRemoteObject()
-    {
-        Release();
-    }
+    public override void Release() => _found?.Unpin();
 
     public override Type GetRemoteType()
     {
