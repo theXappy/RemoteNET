@@ -5,6 +5,7 @@ using System.Text;
 using RemoteNET.Access;
 using RemoteNET.Internal.Extensions;
 using ScubaDiver.API;
+using ScubaDiver.API.Exceptions;
 
 namespace RemoteNET.RegressionTests
 {
@@ -69,6 +70,19 @@ namespace RemoteNET.RegressionTests
     {
         private const string Ns = "RemoteNET.RegressionTargets.Shop";
         private ManagedRemoteApp Net => Session.Managed;
+
+        [Test]
+        public void AnObjectNeedsOneUnpinForEachPin()
+        {
+            DiverCommunicator diver = Net.Communicator;
+            CandidateObject product = Net.QueryInstances($"{Ns}.Product").First();
+            ulong address = diver.DumpObject(product.Address, product.TypeFullName, pinObject: true, product.HashCode).PinnedAddress;
+            Assert.That(diver.DumpObject(address, product.TypeFullName, pinObject: true).PinnedAddress, Is.EqualTo(address));
+
+            Assert.That(diver.UnpinObject(address), Is.True);
+            Assert.That(diver.UnpinObject(address), Is.True);
+            Assert.That(() => diver.UnpinObject(address), Throws.TypeOf<RemoteException>());
+        }
     }
 
     [TestFixture, Category("Regression"), Category("Net10")]

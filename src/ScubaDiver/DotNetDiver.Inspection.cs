@@ -16,10 +16,10 @@ namespace ScubaDiver
     /// <summary>Inspection commands for .NET targets</summary>
     public partial class DotNetDiver
     {
-        private readonly HandleTable _handles = new();
-
         protected override string InspectionRuntimeName => "managed";
 
-        protected override void ReleaseAllObjects() => _handles.ReleaseAll();
+        protected override bool Unpin(ulong address) => _freezer.Unpin(address);
+
+        protected override void UnpinAll() => _freezer.UnpinAll();
     }
 }

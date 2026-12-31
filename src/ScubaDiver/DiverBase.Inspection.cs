@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using ScubaDiver.API;
 using ScubaDiver.API.Interactions;
 using ScubaDiver.API.Interactions.Callbacks;
@@ -35,21 +37,38 @@ namespace ScubaDiver
                 ReleaseAll();
                 return JsonConvert.SerializeObject(Ok);
             };
+            Handle<UnpinRequest>("/unpin_many", req =>
+            {
+                foreach (ulong address in req.Addresses)
+                    Unpin(address);
+                return Ok;
+            });
         }
 
         private static readonly Dictionary<string, string> Ok = new() { ["status"] = "OK" };
 
+        private void Handle<TRequest>(string path, Func<TRequest, object> handler) where TRequest : class
+        {
+            _responseBodyCreators[path] = message =>
+            {
+                if (string.IsNullOrEmpty(message.Body))
+                    return QuickError("Missing body");
+                return JsonConvert.SerializeObject(handler(JsonConvert.DeserializeObject<TRequest>(message.Body)));
+            };
+        }
+
         #region Differences between runtimes
 
         protected abstract string InspectionRuntimeName { get; }
-        protected abstract void ReleaseAllObjects();
+        protected abstract bool Unpin(ulong address);
+        protected abstract void UnpinAll();
 
         #endregion
 
         /// <summary>The client is done, or a new one starts and the previous one may have crashed</summary>
         private void ReleaseAll()
         {
-            ReleaseAllObjects();
+            UnpinAll();
         }
     }
 }

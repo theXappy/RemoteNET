@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Diagnostics;
@@ -39,6 +40,13 @@ namespace ScubaDiver.API
         private ConcurrentHttpClient? _httpClient;
         private int _timeout;
         private IPAddress _localAddress;
+
+        private readonly ConcurrentQueue<ulong> _toUnpin = new();
+        private int _unpinning;
+        private bool _disposed;
+
+        /// <summary>Set while a message of the diver is parsed: who unpins the objects in it</summary>
+        [ThreadStatic] internal static DiverCommunicator Receiver;
 
         private static readonly AsyncLocal<CancellationToken> _cancellation = new();
 
@@ -140,7 +148,47 @@ namespace ScubaDiver.API
         public TResponse Request<TResponse>(string path, object body = null) where TResponse : class
         {
             string response = SendRequest(path, null, body == null ? null : JsonConvert.SerializeObject(body));
-            return JsonConvert.DeserializeObject<TResponse>(response);
+            return Receive<TResponse>(response);
+        }
+
+        /// <summary>Parses a message that can have pinned objects in it. We unpin them when they're no longer used</summary>
+        internal T Receive<T>(string json, object settings = null) where T : class
+        {
+            Receiver = this;
+            try
+            {
+                return JsonConvert.DeserializeObject<T>(json, settings);
+            }
+            finally
+            {
+                Receiver = null;
+            }
+        }
+
+        /// <summary>Unpins an object soon, together with others</summary>
+        internal void UnpinLater(ulong address)
+        {
+            _toUnpin.Enqueue(address);
+            if (Interlocked.Exchange(ref _unpinning, 1) == 0)
+                Task.Delay(1000).ContinueWith(_ => UnpinQueued());
+        }
+
+        private void UnpinQueued()
+        {
+            Interlocked.Exchange(ref _unpinning, 0);
+            List<ulong> addresses = new();
+            while (_toUnpin.TryDequeue(out ulong next))
+                addresses.Add(next);
+            if (_disposed || addresses.Count == 0)
+                return;
+            try
+            {
+                Request<object>("unpin_many", new UnpinRequest { Addresses = addresses });
+            }
+            catch
+            {
+                // The target may be gone
+            }
         }
 
         /// <summary>Makes the diver drop all that it keeps for its client. It has one client at a time</summary>
@@ -318,7 +366,7 @@ namespace ScubaDiver.API
             InvocationResults res;
             try
             {
-                res = JsonConvert.DeserializeObject<InvocationResults>(resJson, _withErrors);
+                res = Receive<InvocationResults>(resJson, _withErrors);
             }
             catch
             {
@@ -428,7 +476,7 @@ namespace ScubaDiver.API
             {
                 throw new Exception("Diver failed to dump item of remote collection object. Error: " + body);
             }
-            InvocationResults invokeRes = JsonConvert.DeserializeObject<InvocationResults>(body);
+            InvocationResults invokeRes = Receive<InvocationResults>(body);
             return invokeRes.ReturnedObjectOrAddress;
 
         }
@@ -451,7 +499,7 @@ namespace ScubaDiver.API
             var requestJsonBody = JsonConvert.SerializeObject(ctorInvocReq);
 
             var resJson = SendRequest("create_object", null, requestJsonBody);
-            InvocationResults res = JsonConvert.DeserializeObject<InvocationResults>(resJson, _withErrors);
+            InvocationResults res = Receive<InvocationResults>(resJson, _withErrors);
             return res;
         }
 
@@ -474,7 +522,7 @@ namespace ScubaDiver.API
 
             var resJson = SendRequest("set_field", null, requestJsonBody);
 
-            InvocationResults res = JsonConvert.DeserializeObject<InvocationResults>(resJson, _withErrors);
+            InvocationResults res = Receive<InvocationResults>(resJson, _withErrors);
             return res;
         }
 
@@ -490,7 +538,7 @@ namespace ScubaDiver.API
 
             var resJson = SendRequest("get_field", null, requestJsonBody);
 
-            InvocationResults res = JsonConvert.DeserializeObject<InvocationResults>(resJson, _withErrors);
+            InvocationResults res = Receive<InvocationResults>(resJson, _withErrors);
             return res;
         }
 
@@ -608,6 +656,7 @@ namespace ScubaDiver.API
 
         public void Dispose()
         {
+            _disposed = true;
             if (_httpClient != null)
             {
                 try

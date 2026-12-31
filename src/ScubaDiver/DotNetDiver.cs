@@ -201,6 +201,17 @@ namespace ScubaDiver
         }
 
         #region Object Pinning
+
+        /// <summary>Everything the client gets stays pinned until the client unpins it, once for each time it got it</summary>
+        private ObjectOrRemoteAddress PinForClient(object o) => new()
+        {
+            IsRemoteAddress = true,
+            RemoteAddress = _freezer.Pin(o),
+            IsPinned = true,
+            Type = o.GetType().FullName,
+            Assembly = o.GetType().Assembly.GetName().Name
+        };
+
         public (object instance, ulong pinnedAddress) GetObject(ulong objAddr, bool pinningRequested, string typeName, int? hashcode = null)
         {
             bool hashCodeFallback = hashcode.HasValue;
@@ -208,8 +219,8 @@ namespace ScubaDiver
             // Check if we have this objects in our pinned pool
             if (_freezer.TryGetPinnedObject(objAddr, out object pinnedObj))
             {
-                // Found pinned object!
-                return (pinnedObj, objAddr);
+                // Found pinned object! It's one more user of it, that will unpin it separately
+                return (pinnedObj, pinningRequested ? _freezer.Pin(pinnedObj) : objAddr);
             }
 
             // Object not pinned, try get it the hard way
@@ -805,14 +816,7 @@ namespace ScubaDiver
                 }
                 else // Not primitive
                 {
-                    // Check if the object was pinned
-                    if (!_freezer.TryGetPinningAddress(parameter, out ulong addr))
-                    {
-                        // Pin and mark for unpinning later
-                        addr = _freezer.Pin(parameter);
-                    }
-
-                    remoteParams[i] = ObjectOrRemoteAddress.FromToken(addr, parameter.GetType().FullName);
+                    remoteParams[i] = PinForClient(parameter);
                 }
             }
 
@@ -827,13 +831,7 @@ namespace ScubaDiver
             }
             else // Not primitive
             {
-                // Check if the object was pinned
-                if (!_freezer.TryGetPinningAddress(retValue, out ulong addr))
-                {
-                    // Pin and mark for unpinning later
-                    addr = _freezer.Pin(retValue);
-                }
-                remoteRetVal = ObjectOrRemoteAddress.FromToken(addr, retValue.GetType().FullName);
+                remoteRetVal = PinForClient(retValue);
             }
 
 
@@ -869,14 +867,7 @@ namespace ScubaDiver
                 }
                 else // Not primitive
                 {
-                    // Check if the object was pinned
-                    if (!_freezer.TryGetPinningAddress(parameter, out ulong addr))
-                    {
-                        // Pin and mark for unpinning later
-                        addr = _freezer.Pin(parameter);
-                    }
-
-                    remoteParams[i] = ObjectOrRemoteAddress.FromToken(addr, parameter.GetType().FullName);
+                    remoteParams[i] = PinForClient(parameter);
                 }
             }
 
@@ -891,13 +882,7 @@ namespace ScubaDiver
             }
             else // Not primitive
             {
-                // Check if the object was pinned
-                if (!_freezer.TryGetPinningAddress(retValue, out ulong addr))
-                {
-                    // Pin and mark for unpinning later
-                    addr = _freezer.Pin(retValue);
-                }
-                remoteRetVal = ObjectOrRemoteAddress.FromToken(addr, retValue.GetType().FullName);
+                remoteRetVal = PinForClient(retValue);
             }
             
             
@@ -1019,18 +1004,15 @@ namespace ScubaDiver
             // Need to return the results. If it's primitive we'll encode it
             // If it's non-primitive we pin it and send the address.
             ObjectOrRemoteAddress res;
-            ulong pinAddr;
             if (createdObject.GetType().IsPrimitiveEtc())
             {
                 // TODO: Something else?
-                pinAddr = 0xeeffeeff;
                 res = ObjectOrRemoteAddress.FromObj(createdObject);
             }
             else
             {
                 // Pinning results
-                pinAddr = _freezer.Pin(createdObject);
-                res = ObjectOrRemoteAddress.FromToken(pinAddr, createdObject.GetType().FullName);
+                res = PinForClient(createdObject);
             }
 
             InvocationResults invoRes = new()
@@ -1197,9 +1179,7 @@ namespace ScubaDiver
                     else
                     {
                         // Pinning results
-                        ulong resultsAddress = _freezer.Pin(results);
-                        Type resultsType = results.GetType();
-                        returnValue = ObjectOrRemoteAddress.FromToken(resultsAddress, resultsType.Name);
+                        returnValue = PinForClient(results);
                     }
 
 
@@ -1298,9 +1278,7 @@ namespace ScubaDiver
                 else
                 {
                     // Pinning results
-                    ulong resultsAddress = _freezer.Pin(results);
-                    Type resultsType = results.GetType();
-                    returnValue = ObjectOrRemoteAddress.FromToken(resultsAddress, resultsType.Name);
+                    returnValue = PinForClient(results);
                 }
 
                 invocResults = new InvocationResults()
@@ -1414,9 +1392,7 @@ namespace ScubaDiver
                 else
                 {
                     // Pinning results
-                    ulong resultsAddress = _freezer.Pin(results);
-                    Type resultsType = results.GetType();
-                    returnValue = ObjectOrRemoteAddress.FromToken(resultsAddress, resultsType.Name);
+                    returnValue = PinForClient(results);
                 }
 
                 invocResults = new InvocationResults()
@@ -1520,14 +1496,7 @@ namespace ScubaDiver
             else
             {
                 // Non-primitive results must be pinned before returning their remote address
-                // TODO: If a RemoteObject is not created for this object later and the item is not automaticlly unfreezed it might leak.
-                if (!_freezer.TryGetPinningAddress(item, out ulong addr))
-                {
-                    // Item not pinned yet, let's do it.
-                    addr = _freezer.Pin(item);
-                }
-
-                res = ObjectOrRemoteAddress.FromToken(addr, item.GetType().FullName);
+                res = PinForClient(item);
             }
 
 
