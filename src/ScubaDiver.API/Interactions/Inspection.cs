@@ -13,16 +13,7 @@ namespace ScubaDiver.API.Interactions
         public List<string> Features { get; set; }
     }
 
-    /// <summary>
-    /// Everything a client holds in the target (objects, observers, rules) belongs to its session, and is released
-    /// when the session ends or stops sending requests.
-    /// </summary>
-    public class SessionRequest
-    {
-        public string Session { get; set; }
-    }
-
-    public class FindObjectsRequest : SessionRequest
+    public class FindObjectsRequest
     {
         /// <summary>Full type name. '*' matches any text</summary>
         public string TypeFilter { get; set; }
@@ -37,7 +28,7 @@ namespace ScubaDiver.API.Interactions
         public List<ObjectOrRemoteAddress> Items { get; set; } = new();
     }
 
-    public class ObjectsRequest : SessionRequest
+    public class ObjectsRequest
     {
         public List<ObjectOrRemoteAddress> Objects { get; set; } = new();
     }

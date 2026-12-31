@@ -54,7 +54,7 @@ namespace ScubaDiver
                 if (found.Count < request.Limit)
                     found.Add(_converter.ConvertFromIntPtr(candidate.Address, candidate.Type.MethodTable));
             }
-            response.Items = found.Select(o => Hold(request.Session, o, DescribeObject(o))).ToList();
+            response.Items = found.Select(o => Hold(o, DescribeObject(o))).ToList();
             return response;
         }
 
@@ -79,11 +79,11 @@ namespace ScubaDiver
             }
         }
 
-        private ObjectOrRemoteAddress Hold(string session, object o, ObjectOrRemoteAddress described)
+        private ObjectOrRemoteAddress Hold(object o, ObjectOrRemoteAddress described)
         {
             if (described.Handle != 0)
             {
-                _handles.Hold(session, o);
+                _handles.Hold(o);
                 described.IsHeld = true;
             }
             return described;
@@ -99,10 +99,10 @@ namespace ScubaDiver
         protected override void Release(ObjectsRequest request)
         {
             foreach (ObjectOrRemoteAddress info in request.Objects)
-                _handles.Release(request.Session, info.Handle);
+                _handles.Release(info.Handle);
         }
 
-        protected override void ReleaseAll(string session) => _handles.ReleaseAll(session);
+        protected override void ReleaseAllObjects() => _handles.ReleaseAll();
 
         #endregion
 
