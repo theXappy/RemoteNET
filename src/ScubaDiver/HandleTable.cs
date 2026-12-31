@@ -7,7 +7,7 @@ namespace ScubaDiver
 {
     /// <summary>
     /// Gives objects of the target a number that stays the same when the garbage collector moves them.
-    /// A handle doesn't keep its object alive, unless a client session holds it.
+    /// A handle doesn't keep its object alive, unless the client holds it.
     /// </summary>
     internal sealed class HandleTable
     {
@@ -27,7 +27,7 @@ namespace ScubaDiver
         private readonly object _lock = new();
         private readonly ConditionalWeakTable<object, Entry> _ids = new();
         private readonly Dictionary<long, WeakReference> _objects = new();
-        private readonly Dictionary<string, Dictionary<long, Held>> _held = new();
+        private readonly Dictionary<long, Held> _held = new();
         // A struct is described through a boxed copy that nobody else refers to. The latest ones are kept for a while,
         // so a client has time to look into them.
         private readonly Queue<object> _copies = new();
@@ -69,32 +69,30 @@ namespace ScubaDiver
             }
         }
 
-        public void Hold(string session, object o)
+        public void Hold(object o)
         {
             long id = HandleOf(o);
             lock (_lock)
             {
-                if (!_held.TryGetValue(session, out var held))
-                    _held[session] = held = new Dictionary<long, Held>();
-                if (!held.TryGetValue(id, out Held entry))
-                    held[id] = entry = new Held { Object = o };
+                if (!_held.TryGetValue(id, out Held entry))
+                    _held[id] = entry = new Held { Object = o };
                 entry.Count++;
             }
         }
 
-        public void Release(string session, long handle)
+        public void Release(long handle)
         {
             lock (_lock)
             {
-                if (_held.TryGetValue(session, out var held) && held.TryGetValue(handle, out Held entry) && --entry.Count <= 0)
-                    held.Remove(handle);
+                if (_held.TryGetValue(handle, out Held entry) && --entry.Count <= 0)
+                    _held.Remove(handle);
             }
         }
 
-        public void ReleaseAll(string session)
+        public void ReleaseAll()
         {
             lock (_lock)
-                _held.Remove(session);
+                _held.Clear();
         }
     }
 
