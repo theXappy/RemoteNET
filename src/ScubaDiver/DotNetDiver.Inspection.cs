@@ -60,7 +60,7 @@ namespace ScubaDiver
                 if (found.Count < request.Limit)
                     found.Add(_converter.ConvertFromIntPtr(candidate.Address, candidate.Type.MethodTable));
             }
-            response.Items = found.Select(o => Hold(request.Session, o, DescribeObject(o))).ToList();
+            response.Items = found.Select(o => Hold(o, DescribeObject(o))).ToList();
             return response;
         }
 
@@ -85,13 +85,13 @@ namespace ScubaDiver
             }
         }
 
-        private ObjectOrRemoteAddress DescribeAndHold(string session, object o) => Hold(session, o, Describe(o));
+        private ObjectOrRemoteAddress DescribeAndHold(object o) => Hold(o, Describe(o));
 
-        private ObjectOrRemoteAddress Hold(string session, object o, ObjectOrRemoteAddress described)
+        private ObjectOrRemoteAddress Hold(object o, ObjectOrRemoteAddress described)
         {
             if (described.Handle != 0)
             {
-                _handles.Hold(session, o);
+                _handles.Hold(o);
                 described.IsHeld = true;
             }
             return described;
@@ -107,10 +107,10 @@ namespace ScubaDiver
         protected override void Release(ObjectsRequest request)
         {
             foreach (ObjectOrRemoteAddress info in request.Objects)
-                _handles.Release(request.Session, info.Handle);
+                _handles.Release(info.Handle);
         }
 
-        protected override void ReleaseAll(string session) => _handles.ReleaseAll(session);
+        protected override void ReleaseAllObjects() => _handles.ReleaseAll();
 
         #endregion
 
@@ -390,7 +390,7 @@ namespace ScubaDiver
                         response.HasMore = true;
                         break;
                     }
-                    response.Items.Add(DescribeAndHold(request.Session, enumerator.Current));
+                    response.Items.Add(DescribeAndHold(enumerator.Current));
                 }
             }
             finally
@@ -435,7 +435,7 @@ namespace ScubaDiver
             if (method is MethodInfo info && info.ReturnType == typeof(void))
                 return new InvocationResults { VoidReturnType = true };
             // Often nothing in the target refers to a result, so it's held until the client releases it
-            return new InvocationResults { ReturnedObjectOrAddress = DescribeAndHold(request.Session, result) };
+            return new InvocationResults { ReturnedObjectOrAddress = DescribeAndHold(result) };
         }
 
         private (MethodBase Method, object[] Args) ChooseOverload(Type type, bool isStatic, InvocationRequest request)
