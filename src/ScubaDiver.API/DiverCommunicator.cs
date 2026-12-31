@@ -41,10 +41,13 @@ namespace ScubaDiver.API
         private int _timeout;
         private IPAddress _localAddress;
 
-        private readonly ConcurrentQueue<ObjectOrRemoteAddress> _toRelease = new();
-        private int _releasing;
+        private readonly ConcurrentQueue<ulong> _toUnpin = new();
+        private int _unpinning;
         private bool _holds;
         private bool _disposed;
+
+        /// <summary>Set while a message of the diver is parsed: who unpins the objects in it</summary>
+        [ThreadStatic] internal static DiverCommunicator Receiver;
 
         private static readonly AsyncLocal<CancellationToken> _cancellation = new();
 
@@ -146,35 +149,49 @@ namespace ScubaDiver.API
         public TResponse Request<TResponse>(string path, object body = null) where TResponse : class
         {
             string response = SendRequest(path, null, body == null ? null : JsonConvert.SerializeObject(body));
-            return JsonConvert.DeserializeObject<TResponse>(response);
+            return Receive<TResponse>(response);
         }
 
-        /// <summary>Like <see cref="Request{TResponse}"/>, for what makes the diver hold objects or hooks for us. Disposing releases them</summary>
+        /// <summary>Parses a message that can have pinned objects in it. We unpin them when they're no longer used</summary>
+        internal T Receive<T>(string json, object settings = null) where T : class
+        {
+            Receiver = this;
+            try
+            {
+                return JsonConvert.DeserializeObject<T>(json, settings);
+            }
+            finally
+            {
+                Receiver = null;
+            }
+        }
+
+        /// <summary>Like <see cref="Request{TResponse}"/>, for what makes the diver keep objects or hooks for us. Disposing releases them</summary>
         public TResponse RequestAndHold<TResponse>(string path, object body) where TResponse : class
         {
             _holds = true;
             return Request<TResponse>(path, body);
         }
 
-        /// <summary>Lets the diver release an object that we no longer use, soon and together with others</summary>
-        public void ReleaseLater(ObjectOrRemoteAddress held)
+        /// <summary>Unpins an object soon, together with others</summary>
+        internal void UnpinLater(ulong address)
         {
-            _toRelease.Enqueue(held);
-            if (Interlocked.Exchange(ref _releasing, 1) == 0)
-                Task.Delay(1000).ContinueWith(_ => ReleaseQueued());
+            _toUnpin.Enqueue(address);
+            if (Interlocked.Exchange(ref _unpinning, 1) == 0)
+                Task.Delay(1000).ContinueWith(_ => UnpinQueued());
         }
 
-        private void ReleaseQueued()
+        private void UnpinQueued()
         {
-            Interlocked.Exchange(ref _releasing, 0);
-            List<ObjectOrRemoteAddress> released = new();
-            while (_toRelease.TryDequeue(out ObjectOrRemoteAddress next))
-                released.Add(next);
-            if (_disposed || released.Count == 0)
+            Interlocked.Exchange(ref _unpinning, 0);
+            List<ulong> addresses = new();
+            while (_toUnpin.TryDequeue(out ulong next))
+                addresses.Add(next);
+            if (_disposed || addresses.Count == 0)
                 return;
             try
             {
-                Request<object>("release", new ObjectsRequest { Objects = released });
+                Request<object>("unpin_many", new UnpinRequest { Addresses = addresses });
             }
             catch
             {
@@ -300,7 +317,7 @@ namespace ScubaDiver.API
         }
 
 
-        public ObjectDump DumpObject(ulong address, string typeName, bool pinObject = false, int? hashcode = null, long handle = 0)
+        public ObjectDump DumpObject(ulong address, string typeName, bool pinObject = false, int? hashcode = null)
         {
             Dictionary<string, string> queryParams = new()
             {
@@ -314,8 +331,6 @@ namespace ScubaDiver.API
                 queryParams["hashcode"] = hashcode.Value.ToString();
                 queryParams["hashcode_fallback"] = "true";
             }
-            if (handle != 0)
-                queryParams["handle"] = handle.ToString();
             string body = SendRequest("object", queryParams);
             if (body.Contains("\"error\":"))
             {
@@ -359,7 +374,7 @@ namespace ScubaDiver.API
             InvocationResults res;
             try
             {
-                res = JsonConvert.DeserializeObject<InvocationResults>(resJson, _withErrors);
+                res = Receive<InvocationResults>(resJson, _withErrors);
             }
             catch
             {
@@ -469,7 +484,7 @@ namespace ScubaDiver.API
             {
                 throw new Exception("Diver failed to dump item of remote collection object. Error: " + body);
             }
-            InvocationResults invokeRes = JsonConvert.DeserializeObject<InvocationResults>(body);
+            InvocationResults invokeRes = Receive<InvocationResults>(body);
             return invokeRes.ReturnedObjectOrAddress;
 
         }
@@ -492,7 +507,7 @@ namespace ScubaDiver.API
             var requestJsonBody = JsonConvert.SerializeObject(ctorInvocReq);
 
             var resJson = SendRequest("create_object", null, requestJsonBody);
-            InvocationResults res = JsonConvert.DeserializeObject<InvocationResults>(resJson, _withErrors);
+            InvocationResults res = Receive<InvocationResults>(resJson, _withErrors);
             return res;
         }
 
@@ -515,7 +530,7 @@ namespace ScubaDiver.API
 
             var resJson = SendRequest("set_field", null, requestJsonBody);
 
-            InvocationResults res = JsonConvert.DeserializeObject<InvocationResults>(resJson, _withErrors);
+            InvocationResults res = Receive<InvocationResults>(resJson, _withErrors);
             return res;
         }
 
@@ -531,7 +546,7 @@ namespace ScubaDiver.API
 
             var resJson = SendRequest("get_field", null, requestJsonBody);
 
-            InvocationResults res = JsonConvert.DeserializeObject<InvocationResults>(resJson, _withErrors);
+            InvocationResults res = Receive<InvocationResults>(resJson, _withErrors);
             return res;
         }
 
