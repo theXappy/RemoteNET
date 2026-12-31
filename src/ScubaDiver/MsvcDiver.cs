@@ -554,7 +554,7 @@ namespace ScubaDiver
             try
             {
                 // Check if the object is already frozen
-                if (_freezer.IsFrozen(objAddr))
+                if (_freezer.TryPinAgain(objAddr))
                 {
                     ObjectDump alreadyFrozenObjDump = new ObjectDump()
                     {

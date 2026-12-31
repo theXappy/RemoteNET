@@ -9,8 +9,7 @@ namespace RemoteNET;
 public abstract partial class RemoteApp
 {
     /// <summary>
-    /// Finds objects and gets them, all in one request. They stay alive in the target as long as we use them, but may
-    /// move until something needs their address, like <see cref="RemoteObject.RemoteToken"/>.
+    /// Finds objects and gets them, all in one request. They stay pinned in the target as long as we use them.
     /// </summary>
     /// <param name="typeFullNameFilter">Full type name. '*' matches any text</param>
     /// <param name="total">How many there are, also beyond <paramref name="limit"/></param>

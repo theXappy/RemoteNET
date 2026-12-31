@@ -38,7 +38,12 @@ namespace ScubaDiver
                 return JsonConvert.SerializeObject(Ok);
             };
             Handle<FindObjectsRequest>("/find_objects", FindObjects);
-            Handle<ObjectsRequest>("/release", req => { Release(req); return Ok; });
+            Handle<UnpinRequest>("/unpin_many", req =>
+            {
+                foreach (ulong address in req.Addresses)
+                    Unpin(address);
+                return Ok;
+            });
         }
 
         private static readonly Dictionary<string, string> Ok = new() { ["status"] = "OK" };
@@ -57,8 +62,8 @@ namespace ScubaDiver
 
         protected abstract string InspectionRuntimeName { get; }
         protected virtual FindObjectsResponse FindObjects(FindObjectsRequest request) => throw NotForThisRuntime();
-        protected virtual void Release(ObjectsRequest request) => throw NotForThisRuntime();
-        protected abstract void ReleaseAllObjects();
+        protected abstract bool Unpin(ulong address);
+        protected abstract void UnpinAll();
 
         private NotSupportedException NotForThisRuntime() => new($"Not supported on {InspectionRuntimeName} targets");
 
@@ -67,7 +72,7 @@ namespace ScubaDiver
         /// <summary>The client is done, or a new one starts and the previous one may have crashed</summary>
         private void ReleaseAll()
         {
-            ReleaseAllObjects();
+            UnpinAll();
         }
     }
 }

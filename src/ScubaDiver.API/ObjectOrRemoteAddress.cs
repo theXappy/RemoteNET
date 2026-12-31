@@ -1,5 +1,6 @@
 ﻿using ScubaDiver.API.Utils;
 using System;
+using System.Runtime.Serialization;
 
 namespace ScubaDiver.API
 {
@@ -18,15 +19,26 @@ namespace ScubaDiver.API
         public ulong RemoteAddress { get; set; }
         public string EncodedObject { get; set; }
         /// <summary>
-        /// .NET targets: identifies the object even when the garbage collector moves it, so it doesn't have to be pinned.
-        /// 0 when only the address is known
+        /// The diver pinned the object for us, so the address stays valid until we let it go: with <see cref="Unpin"/>, or
+        /// when this instance is collected
         /// </summary>
-        public long Handle { get; set; }
-        /// <summary>Whether the diver keeps the object alive for our session, until it's released</summary>
-        public bool IsHeld { get; set; }
+        public bool IsPinned { get; set; }
         /// <summary>Number of items, for arrays and collections</summary>
         public int? Count { get; set; }
-        public bool IsNull => IsRemoteAddress && RemoteAddress == 0 && Handle == 0;
+        public bool IsNull => IsRemoteAddress && RemoteAddress == 0;
+
+        private PinnedObject _pin;
+
+        [OnDeserialized]
+        private void OnReceived(StreamingContext _)
+        {
+            if (IsPinned && DiverCommunicator.Receiver != null)
+                _pin = new PinnedObject(DiverCommunicator.Receiver, RemoteAddress);
+        }
+
+        /// <summary>Lets the object go before this instance is collected. The address must not be used anymore</summary>
+        public void Unpin() => _pin?.Unpin();
+
 
         public static ObjectOrRemoteAddress FromObj(object o) =>
             new() { EncodedObject = PrimitivesEncoder.Encode(o), Type = o.GetType().FullName };

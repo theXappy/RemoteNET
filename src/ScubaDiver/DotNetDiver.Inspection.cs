@@ -17,11 +17,9 @@ namespace ScubaDiver
     /// <summary>Inspection commands for .NET targets</summary>
     public partial class DotNetDiver
     {
-        private readonly HandleTable _handles = new();
-
         protected override string InspectionRuntimeName => "managed";
 
-        #region Finding and holding objects
+        #region Finding objects
 
         protected override FindObjectsResponse FindObjects(FindObjectsRequest request)
         {
@@ -54,7 +52,7 @@ namespace ScubaDiver
                 if (found.Count < request.Limit)
                     found.Add(_converter.ConvertFromIntPtr(candidate.Address, candidate.Type.MethodTable));
             }
-            response.Items = found.Select(o => Hold(o, DescribeObject(o))).ToList();
+            response.Items = found.Select(DescribeObject).ToList();
             return response;
         }
 
@@ -79,16 +77,6 @@ namespace ScubaDiver
             }
         }
 
-        private ObjectOrRemoteAddress Hold(object o, ObjectOrRemoteAddress described)
-        {
-            if (described.Handle != 0)
-            {
-                _handles.Hold(o);
-                described.IsHeld = true;
-            }
-            return described;
-        }
-
         /// <summary>Reflection writes "List`1[[...]]" where ClrMD writes "List&lt;...&gt;"</summary>
         private static string ToClrMdName(string filter)
         {
@@ -96,13 +84,9 @@ namespace ScubaDiver
             return tick < 0 ? filter : filter.Substring(0, tick) + "<*>";
         }
 
-        protected override void Release(ObjectsRequest request)
-        {
-            foreach (ObjectOrRemoteAddress info in request.Objects)
-                _handles.Release(info.Handle);
-        }
+        protected override bool Unpin(ulong address) => _freezer.Unpin(address);
 
-        protected override void ReleaseAllObjects() => _handles.ReleaseAll();
+        protected override void UnpinAll() => _freezer.UnpinAll();
 
         #endregion
 
@@ -112,13 +96,7 @@ namespace ScubaDiver
         private ObjectOrRemoteAddress DescribeObject(object value)
         {
             Type type = value.GetType();
-            ObjectOrRemoteAddress info = new()
-            {
-                IsRemoteAddress = true,
-                Type = type.FullName,
-                Assembly = type.Assembly.GetName().Name,
-                Handle = _handles.HandleOf(value)
-            };
+            ObjectOrRemoteAddress info = PinForClient(value);
             // Only types of the runtime itself, whose code is known to be safe to call
             if (value is Array array)
                 info.Count = array.Length;
