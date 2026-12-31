@@ -1,8 +1,10 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using RemoteNET.Server.Messages;
 using ScubaDiver.API;
 using ScubaDiver.API.Exceptions;
+using ScubaDiver.API.Interactions;
 
 namespace RemoteNET.Access
 {
@@ -37,8 +39,10 @@ namespace RemoteNET.Access
     /// </summary>
     public abstract class TargetSession : IDisposable
     {
-        private Timer _keepAlive;
+        private const int AliveCheckMs = 5000;
+
         private readonly AttachedProcessMessage _target;
+        private Timer _aliveCheck;
         private int _disposed;
 
         public int ProcessId => _target.Id;
@@ -49,16 +53,19 @@ namespace RemoteNET.Access
         public string TargetFramework => _target.Runtime;
         public bool IsNativeTarget => _target.IsNative;
         /// <summary>The .NET side. On native targets this only shows the diver's own runtime</summary>
-        public RemoteInspector Managed { get; private set; }
+        public ManagedRemoteApp Managed { get; private set; }
         /// <summary>The native side. Null when the target's .NET version is too old for it</summary>
-        public RemoteInspector Native { get; private set; }
-        public RemoteInspector Main => IsNativeTarget ? Native : Managed;
+        public UnmanagedRemoteApp Native { get; private set; }
+        public RemoteApp Main => IsNativeTarget ? Native : Managed;
         public IProcessMemory Memory { get; }
 
         /// <summary>Raised once, when the target ends or its diver stops answering</summary>
         public event Action<string> Lost;
 
         private protected TargetSession(AttachedProcessMessage target, IProcessMemory memory) => (_target, Memory) = (target, memory);
+
+        /// <summary>Null when the target runs on another computer</summary>
+        private protected virtual Process LocalProcess => null;
 
         private protected abstract bool HasEnded();
 
@@ -84,8 +91,10 @@ namespace RemoteNET.Access
         private void OpenBothSides(IProgress<string> progress, CancellationToken cancellation)
         {
             progress?.Report("Waiting for the diver");
-            string sessionId = Guid.NewGuid().ToString("N");
-            Managed = Open(false, sessionId, cancellation);
+            RemoteAppsHub hub = new();
+            DiverCommunicator managed = Open(false, cancellation, out HelloResponse hello);
+            if (managed != null)
+                hub[RuntimeType.Managed] = Managed = new ManagedRemoteApp(LocalProcess, managed, hub);
             if (Managed == null)
             {
                 bool ended = HasEnded();
@@ -94,24 +103,36 @@ namespace RemoteNET.Access
             }
 
             progress?.Report("Loading the native side");
-            if (IsNativeTarget || HasNativeDiver(Managed))
-                Native = Open(true, sessionId, cancellation);
+            if (IsNativeTarget || HasNativeDiver(hello))
+            {
+                DiverCommunicator native = Open(true, cancellation, out _);
+                if (native != null)
+                    hub[RuntimeType.Unmanaged] = Native = new UnmanagedRemoteApp(LocalProcess, native, hub);
+            }
             if (IsNativeTarget && Native == null)
                 throw new ConnectException(ConnectProblem.NoAnswer, "The native side of the diver didn't answer in time");
-            _keepAlive = new Timer(_ => KeepAlive(), null, 5000, 5000);
+
+            _aliveCheck = new Timer(_ => CheckAlive(), null, AliveCheckMs, Timeout.Infinite);
         }
 
-        private static bool HasNativeDiver(RemoteInspector managed) =>
-            Version.TryParse(managed.Hello.RuntimeVersion, out Version version) && version.Major >= 6;
+        private static bool HasNativeDiver(HelloResponse managed) =>
+            Version.TryParse(managed.RuntimeVersion, out Version version) && version.Major >= 6;
 
-        private RemoteInspector Open(bool native, string sessionId, CancellationToken cancellation)
+        private DiverCommunicator Open(bool native, CancellationToken cancellation, out HelloResponse hello)
         {
+            hello = null;
             DiverCommunicator communicator = OpenDiver(native, cancellation);
             if (communicator == null)
                 return null;
             try
             {
-                return new RemoteInspector(communicator, sessionId);
+                hello = communicator.Request<HelloResponse>("hello");
+                // A previous client may have crashed
+                communicator.ReleaseAll();
+                if (communicator.RegisterClient())
+                    return communicator;
+                communicator.Dispose();
+                return null;
             }
             catch (RemoteException ex)
             {
@@ -121,37 +142,40 @@ namespace RemoteNET.Access
             }
         }
 
-        private void KeepAlive()
+        private void CheckAlive()
         {
-            try
+            // A side has no communicator when it was disposed on its own
+            if (Managed.Communicator?.CheckAliveness() != false && Native?.Communicator?.CheckAliveness() != false)
             {
-                Managed.Ping();
-                Native?.Ping();
-            }
-            catch (Exception) when (_disposed != 0)
-            {
-            }
-            catch (Exception ex)
-            {
-                _keepAlive.Change(Timeout.Infinite, Timeout.Infinite);
-                string reason;
                 try
                 {
-                    reason = HasEnded() ? "The process has ended" : "The process stopped answering: " + ex.Message;
+                    _aliveCheck.Change(AliveCheckMs, Timeout.Infinite);
                 }
-                catch (Exception)
+                catch (ObjectDisposedException)
                 {
-                    reason = "The process has ended";
+                    // The session was disposed meanwhile
                 }
-                Lost?.Invoke(reason);
+                return;
             }
+            if (_disposed != 0)
+                return;
+            string reason;
+            try
+            {
+                reason = HasEnded() ? "The process has ended" : "The process stopped answering";
+            }
+            catch (Exception)
+            {
+                reason = "The process has ended";
+            }
+            Lost?.Invoke(reason);
         }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
-            _keepAlive?.Dispose();
+            _aliveCheck?.Dispose();
             Managed?.Dispose();
             Native?.Dispose();
             Memory.Dispose();

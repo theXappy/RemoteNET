@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using RemoteNET.Access;
 using RemoteNET.Internal.Extensions;
+using ScubaDiver.API;
 
 namespace RemoteNET.RegressionTests
 {
@@ -39,6 +40,14 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
+        public void KeepsTheDiverRunning()
+        {
+            using DiverCommunicator stranger = new("127.0.0.1", Session.Main.Communicator.DiverPort);
+            Assert.That(stranger.KillDiver(), Is.False, "A diver only stops by itself when it has no clients");
+            Assert.That(Session.Main.Communicator.CheckAliveness(), Is.True);
+        }
+
+        [Test]
         public void ListensOnThisComputerOnly()
         {
             IPAddress? outside = Dns.GetHostAddresses(Dns.GetHostName()).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a));
@@ -59,7 +68,7 @@ namespace RemoteNET.RegressionTests
     public abstract class ManagedSessionTests : SessionFixture
     {
         private const string Ns = "RemoteNET.RegressionTargets.Shop";
-        private RemoteInspector Net => Session.Managed;
+        private ManagedRemoteApp Net => Session.Managed;
     }
 
     [TestFixture, Category("Regression"), Category("Net10")]
@@ -78,7 +87,7 @@ namespace RemoteNET.RegressionTests
     public class MsvcSessionTests : SessionFixture
     {
         protected override string TargetName => "MsvcShop";
-        private RemoteInspector Native => Session.Native;
+        private UnmanagedRemoteApp Native => Session.Native;
 
         [Test]
         public void StaysNativeWithADotNetRuntimeInside()
@@ -89,7 +98,7 @@ namespace RemoteNET.RegressionTests
         [Test]
         public void ListsBaseClasses()
         {
-            Assert.That(Native.GetType("Shop::DigitalProduct", "MsvcShop.exe").BaseTypes, Is.EqualTo(new[] { "Shop::Product", "Shop::Entity" }));
+            Assert.That(Native.Communicator.DumpType("Shop::DigitalProduct", "MsvcShop.exe").BaseTypes, Is.EqualTo(new[] { "Shop::Product", "Shop::Entity" }));
         }
     }
 }

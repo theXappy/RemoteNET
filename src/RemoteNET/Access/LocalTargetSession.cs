@@ -25,6 +25,8 @@ namespace RemoteNET.Access
             return Start(new LocalTargetSession(process, target), progress, cancellation);
         }, cancellation);
 
+        private protected override Process LocalProcess => _process;
+
         private protected override bool HasEnded() => _process.HasExited;
 
         private protected override DiverCommunicator OpenDiver(bool native, CancellationToken cancellation)

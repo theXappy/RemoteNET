@@ -1,11 +1,9 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading;
 using ScubaDiver.API;
 using ScubaDiver.API.Interactions;
 using ScubaDiver.API.Interactions.Callbacks;
@@ -15,21 +13,11 @@ using ScubaDiver.Hooking;
 namespace ScubaDiver
 {
     /// <summary>
-    /// Client sessions
+    /// What the diver keeps for its client
     /// </summary>
     public abstract partial class DiverBase
     {
         public const int ProtocolVersion = 2;
-        private static readonly TimeSpan SessionTimeout = TimeSpan.FromSeconds(60);
-
-        protected sealed class ClientSession
-        {
-            public string Id;
-            public long LastSeen = Stopwatch.GetTimestamp();
-        }
-
-        private readonly ConcurrentDictionary<string, ClientSession> _sessions = new();
-        private Timer _sessionsTimer;
 
         private void AddInspectionCommands()
         {
@@ -42,67 +30,26 @@ namespace ScubaDiver
                 ProcessId = Process.GetCurrentProcess().Id,
                 Features = _responseBodyCreators.Keys.Select(k => k.TrimStart('/')).ToList()
             });
-            Handle<SessionRequest>("/session_ping", _ => Ok);
-            Handle<SessionRequest>("/session_end", req =>
+            _responseBodyCreators["/release_all"] = _ =>
             {
-                if (_sessions.TryRemove(req.Session, out ClientSession session))
-                    End(session);
-                return Ok;
-            });
-
-            _sessionsTimer = new Timer(_ => EndAbandonedSessions(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+                ReleaseAll();
+                return JsonConvert.SerializeObject(Ok);
+            };
         }
 
         private static readonly Dictionary<string, string> Ok = new() { ["status"] = "OK" };
 
-        private void Handle<TRequest>(string path, Func<TRequest, object> handler) where TRequest : SessionRequest
-        {
-            _responseBodyCreators[path] = message =>
-            {
-                if (string.IsNullOrEmpty(message.Body))
-                    return QuickError("Missing body");
-                TRequest request = JsonConvert.DeserializeObject<TRequest>(message.Body);
-                if (string.IsNullOrEmpty(request?.Session))
-                    return QuickError("Missing session");
-                SessionOf(request);
-                return JsonConvert.SerializeObject(handler(request));
-            };
-        }
-
         #region Differences between runtimes
 
         protected abstract string InspectionRuntimeName { get; }
-        protected abstract void ReleaseAll(string session);
+        protected abstract void ReleaseAllObjects();
 
         #endregion
 
-        #region Sessions
-
-        protected ClientSession SessionOf(SessionRequest request)
+        /// <summary>The client is done, or a new one starts and the previous one may have crashed</summary>
+        private void ReleaseAll()
         {
-            ClientSession session = _sessions.GetOrAdd(request.Session, id => new ClientSession { Id = id });
-            Interlocked.Exchange(ref session.LastSeen, Stopwatch.GetTimestamp());
-            return session;
+            ReleaseAllObjects();
         }
-
-        private void EndAbandonedSessions()
-        {
-            foreach (ClientSession session in _sessions.Values)
-            {
-                double seconds = (Stopwatch.GetTimestamp() - Interlocked.Read(ref session.LastSeen)) / (double)Stopwatch.Frequency;
-                if (seconds > SessionTimeout.TotalSeconds && _sessions.TryRemove(session.Id, out _))
-                {
-                    Logger.Debug($"[DiverBase] Session {session.Id} is gone, releasing what it held");
-                    End(session);
-                }
-            }
-        }
-
-        private void End(ClientSession session)
-        {
-            ReleaseAll(session.Id);
-        }
-
-        #endregion
     }
 }
