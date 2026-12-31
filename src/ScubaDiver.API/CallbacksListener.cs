@@ -119,7 +119,7 @@ namespace ScubaDiver.API
 
         private string HandleEventCallback(string body)
         {
-            CallbackInvocationRequest res = JsonConvert.DeserializeObject<CallbackInvocationRequest>(body, _withErrors);
+            CallbackInvocationRequest res = _communicator.Receive<CallbackInvocationRequest>(body, _withErrors);
             if (_tokensToEventHandlers.TryGetValue(res.Token, out LocalEventCallback callbackFunction))
             {
                 (bool voidReturnType, ObjectOrRemoteAddress callbackRes) = callbackFunction.Invoke(
@@ -149,7 +149,7 @@ namespace ScubaDiver.API
 
         private string HandleHookCallback(string body)
         {
-            CallbackInvocationRequest invokeRequest = JsonConvert.DeserializeObject<CallbackInvocationRequest>(body, _withErrors);
+            CallbackInvocationRequest invokeRequest = _communicator.Receive<CallbackInvocationRequest>(body, _withErrors);
             if (_tokensToHookCallbacks.TryGetValue(invokeRequest.Token, out var hookAndMethod))
             {
                 var hook = hookAndMethod.Item1;

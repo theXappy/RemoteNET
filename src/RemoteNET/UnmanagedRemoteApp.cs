@@ -187,7 +187,7 @@ namespace RemoteNET
         public override RemoteObject GetRemoteObject(ObjectOrRemoteAddress oora)
         {
             _logger($"[GetRemoteObject] Enter with OORA");
-            if (oora.IsHeld)
+            if (oora.IsPinned)
                 return new UnmanagedRemoteObject(oora, this);
 
 

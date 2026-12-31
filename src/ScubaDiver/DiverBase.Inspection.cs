@@ -44,6 +44,8 @@ namespace ScubaDiver
         {
             public string Id;
             public int Token;
+            /// <summary>Pinned while it's hooked. 0 for hooks on all instances</summary>
+            public ulong Instance;
         }
 
         private sealed class Observer
@@ -78,7 +80,12 @@ namespace ScubaDiver
                 return JsonConvert.SerializeObject(Ok);
             };
             Handle<FindObjectsRequest>("/find_objects", FindObjects);
-            Handle<ObjectsRequest>("/release", req => { Release(req); return Ok; });
+            Handle<UnpinRequest>("/unpin_many", req =>
+            {
+                foreach (ulong address in req.Addresses)
+                    Unpin(address);
+                return Ok;
+            });
             Handle<ReadMembersRequest>("/read_members", ReadMembers);
             Handle<ReadItemsRequest>("/read_items", ReadItems);
             Handle<ObserveRequest>("/observe", Observe);
@@ -103,8 +110,8 @@ namespace ScubaDiver
 
         protected abstract string InspectionRuntimeName { get; }
         protected abstract FindObjectsResponse FindObjects(FindObjectsRequest request);
-        protected abstract void Release(ObjectsRequest request);
-        protected abstract void ReleaseAllObjects();
+        protected abstract bool Unpin(ulong address);
+        protected abstract void UnpinAll();
         protected virtual ReadMembersResponse ReadMembers(ReadMembersRequest request) => throw NotForThisRuntime();
         protected virtual ReadItemsResponse ReadItems(ReadItemsRequest request) => throw NotForThisRuntime();
         /// <summary>Describes a value without running target code</summary>
@@ -113,7 +120,8 @@ namespace ScubaDiver
         protected abstract object ReadPath(string path, object instance, object[] args);
         /// <summary>Turns a value from the client into one the hooked method can return</summary>
         protected abstract object ToResult(ObserveTarget method, ObjectOrRemoteAddress value);
-        protected abstract ulong AddressForHook(ObjectOrRemoteAddress instance);
+        /// <returns>Its address. 0 for no instance</returns>
+        protected abstract ulong PinForHook(ObjectOrRemoteAddress instance);
         /// <returns>Why this method shouldn't be hooked, or null</returns>
         protected virtual string RiskOfHooking(ObserveTarget method) => null;
         /// <returns>False when a hook only sees the start of this method (managed constructors)</returns>
@@ -127,10 +135,10 @@ namespace ScubaDiver
         private void ReleaseAll()
         {
             RemoveHooks(_hooks.Keys.ToList());
-            ReleaseAllObjects();
             while (_calls.TryDequeue(out _))
                 Interlocked.Decrement(ref _queuedCalls);
             Interlocked.Exchange(ref _droppedCalls, 0);
+            UnpinAll();
         }
 
         protected static T RunForClient<T>(Func<T> action)
@@ -182,19 +190,18 @@ namespace ScubaDiver
                 {
                     List<Hook> hooks = new();
                     _hooks[observer.Token] = hooks;
-                    ulong instance = AddressForHook(method.Instance);
                     if (CanHookReturn(method))
                     {
                         // The return is hooked first: a call that starts in between is then only missed, rather than
                         // left open forever.
-                        hooks.Add(Install(method.ToHookRequest("Postfix", instance),
+                        hooks.Add(Install(method, "Postfix",
                             (object self, object[] args, ref object result) => CallReturned(observer, result)));
-                        hooks.Add(Install(method.ToHookRequest("Prefix", instance),
+                        hooks.Add(Install(method, "Prefix",
                             (object self, object[] args, ref object result) => CallStarted(observer, self, args, true)));
                     }
                     else
                     {
-                        hooks.Add(Install(method.ToHookRequest("Prefix", instance),
+                        hooks.Add(Install(method, "Prefix",
                             (object self, object[] args, ref object result) => CallStarted(observer, self, args, false)));
                     }
                     response.Results.Add(new ObserveResult { Token = observer.Token });
@@ -208,9 +215,10 @@ namespace ScubaDiver
             return response;
         }
 
-        private Hook Install(FunctionHookRequest request, HarmonyWrapper.HookCallback callback)
+        private Hook Install(ObserveTarget method, string position, HarmonyWrapper.HookCallback callback)
         {
-            Hook hook = new() { Id = GenerateHookId(request), Token = AssignCallbackToken() };
+            FunctionHookRequest request = method.ToHookRequest(position, PinForHook(method.Instance));
+            Hook hook = new() { Id = GenerateHookId(request), Token = AssignCallbackToken(), Instance = request.InstanceAddress };
             try
             {
                 _hookingCenter.RegisterHookAndInstall(hook.Id, request.InstanceAddress, callback, hook.Token,
@@ -219,6 +227,7 @@ namespace ScubaDiver
             catch
             {
                 _hookingCenter.UnregisterHookAndUninstall(hook.Id, hook.Token);
+                Unpin(hook.Instance);
                 throw;
             }
             return hook;
@@ -246,6 +255,7 @@ namespace ScubaDiver
                     {
                         Logger.Debug($"[DiverBase] Failed to remove hook {hook.Id}: {ex}");
                     }
+                    Unpin(hook.Instance);
                 }
             }
         }
@@ -352,12 +362,28 @@ namespace ScubaDiver
             if (Interlocked.Increment(ref _queuedCalls) > MaxQueuedCalls)
             {
                 // The oldest calls go first
-                if (_calls.TryDequeue(out _))
+                if (_calls.TryDequeue(out CallRecord oldest))
+                {
                     Interlocked.Decrement(ref _queuedCalls);
+                    UnpinObjectsOf(oldest);
+                }
                 Interlocked.Increment(ref _droppedCalls);
             }
             _calls.Enqueue(record);
             _callsArrived.Set();
+        }
+
+        /// <summary>The client never gets this record, so it can't unpin them</summary>
+        private void UnpinObjectsOf(CallRecord record)
+        {
+            List<ObjectOrRemoteAddress> objects = new(record.Args) { record.This, record.Result };
+            if (record.Captured != null)
+                objects.AddRange(record.Captured.Values);
+            foreach (ObjectOrRemoteAddress o in objects)
+            {
+                if (o is { IsPinned: true })
+                    Unpin(o.RemoteAddress);
+            }
         }
 
         private PollCallsResponse PollCalls(PollCallsRequest request)
@@ -421,8 +447,7 @@ namespace ScubaDiver
                 }
             };
 
-            ulong instance = AddressForHook(request.Method.Instance);
-            Hook hook = Install(request.Method.ToHookRequest(skip ? "Prefix" : "Postfix", instance), callback);
+            Hook hook = Install(request.Method, skip ? "Prefix" : "Postfix", callback);
             int token = AssignCallbackToken();
             _hooks[token] = new List<Hook> { hook };
             return new ObserveResult { Token = token };

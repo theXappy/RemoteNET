@@ -12,8 +12,7 @@ namespace RemoteNET;
 public abstract partial class RemoteApp
 {
     /// <summary>
-    /// Finds objects and gets them, all in one request. They stay alive in the target as long as we use them, but may
-    /// move until something needs their address, like <see cref="RemoteObject.RemoteToken"/>.
+    /// Finds objects and gets them, all in one request. They stay pinned in the target as long as we use them.
     /// </summary>
     /// <param name="typeFullNameFilter">Full type name. '*' matches any text</param>
     /// <param name="total">How many there are, also beyond <paramref name="limit"/></param>
@@ -56,7 +55,7 @@ public abstract partial class RemoteApp
         ReadMembers(new[] { ObjectOrRemoteAddress.FromType(typeFullName, assembly) }, members, runGetters)[0];
 
     private IReadOnlyList<ObjectMembers> ReadMembers(IEnumerable<ObjectOrRemoteAddress> targets, IEnumerable<string> members, bool runGetters) =>
-        Communicator.Request<ReadMembersResponse>("read_members", new ReadMembersRequest
+        Communicator.RequestAndHold<ReadMembersResponse>("read_members", new ReadMembersRequest
         {
             Targets = targets.ToList(),
             Members = members?.ToList(),
@@ -83,7 +82,7 @@ public abstract partial class RemoteApp
 
     private void SetMember(ObjectOrRemoteAddress target, string member, object value)
     {
-        Communicator.Request<InvocationResults>("set_field", new FieldSetRequest { Target = target, FieldName = member, Value = ToOora(value) });
+        Communicator.RequestAndHold<InvocationResults>("set_field", new FieldSetRequest { Target = target, FieldName = member, Value = ToOora(value) });
         GC.KeepAlive(value);
     }
 

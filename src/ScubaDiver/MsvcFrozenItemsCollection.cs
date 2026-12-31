@@ -10,6 +10,8 @@ namespace ScubaDiver
 
         private object _lock = new();
         private Dictionary<ulong, List<TypeInfo>> _frozenItemsToDestructors = new();
+        /// <summary>How many times each object was pinned. It needs as many calls to <see cref="Unpin"/></summary>
+        private Dictionary<ulong, int> _pinCounts = new();
 
         MsvcOffensiveGC _gc;
         MsvcTypesManager _typesManager;
@@ -30,7 +32,10 @@ namespace ScubaDiver
             ProtectFromDeletion(type);
             lock (_lock)
             {
+                if (TryPinAgain(objAddress))
+                    return objAddress;
                 _frozenItemsToDestructors.Add(objAddress, new List<TypeInfo>());
+                _pinCounts[objAddress] = 1;
 
                 _gc.Pin(objAddress, RegisterDestructor);
 
@@ -51,22 +56,35 @@ namespace ScubaDiver
                 _gc.ProtectDtorsOf(typeModule, type);
         }
 
-        public bool IsFrozen(ulong objAddress)
+        /// <summary>Pins an object that is already pinned</summary>
+        /// <returns>False if it isn't</returns>
+        public bool TryPinAgain(ulong objAddress)
         {
             lock (_lock)
             {
-                return _frozenItemsToDestructors.ContainsKey(objAddress);
+                if (!_pinCounts.TryGetValue(objAddress, out int count))
+                    return false;
+                _pinCounts[objAddress] = count + 1;
+                return true;
             }
         }
 
         /// <summary>
-        /// Unpins an object
+        /// Takes back one <see cref="Pin"/>. The object is no longer protected after the last one
         /// </summary>
         /// <returns>True if it was pinned, false if not.</returns>
         public bool Unpin(ulong objAddress)
         {
             lock (_lock)
             {
+                if (!_pinCounts.TryGetValue(objAddress, out int count))
+                    return false;
+                if (count > 1)
+                {
+                    _pinCounts[objAddress] = count - 1;
+                    return true;
+                }
+                _pinCounts.Remove(objAddress);
                 _gc.Unpin(objAddress);
                 if (!_frozenItemsToDestructors.Remove(objAddress, out var destructorsList))
                     return false;
@@ -79,6 +97,18 @@ namespace ScubaDiver
 
                 Logger.Debug($"[MsvcFrozenItemsCollection][INFO] Address 0x{objAddress:X16} removed from dict.");
                 return true;
+            }
+        }
+
+        public void UnpinAll()
+        {
+            lock (_lock)
+            {
+                foreach (ulong address in _pinCounts.Keys.ToList())
+                {
+                    _pinCounts[address] = 1;
+                    Unpin(address);
+                }
             }
         }
 
