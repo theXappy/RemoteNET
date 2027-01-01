@@ -103,6 +103,9 @@ namespace ScubaDiver.API.Utils
         {
             if (oora.IsRemoteAddress)
                 throw new ArgumentException("Can not decode ObjectOrRemoteAddress object which represents a remote address.");
+            // An enum of the target: its name
+            if (oora.Assembly != null)
+                return oora.EncodedObject;
             return Decode(oora.EncodedObject, oora.Type);
         }
         public static object Decode(string toDecode, Type resultType)

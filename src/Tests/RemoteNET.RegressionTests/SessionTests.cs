@@ -8,6 +8,8 @@ using RemoteNET.Access;
 using RemoteNET.Internal.Extensions;
 using ScubaDiver.API;
 using ScubaDiver.API.Exceptions;
+using ScubaDiver.API.Interactions;
+using ScubaDiver.API.Utils;
 
 namespace RemoteNET.RegressionTests
 {
@@ -42,6 +44,8 @@ namespace RemoteNET.RegressionTests
             Target?.Dispose();
         }
 
+        protected static object? Plain(ObjectOrRemoteAddress value) => value.IsNull ? null : PrimitivesEncoder.Decode(value);
+
         [Test]
         public void KeepsTheDiverRunning()
         {
@@ -73,6 +77,20 @@ namespace RemoteNET.RegressionTests
         private const string Ns = "RemoteNET.RegressionTargets.Shop";
         private ManagedRemoteApp Net => Session.Managed;
 
+        private RemoteObject Find(string type, string member, string value)
+        {
+            var found = Net.GetRemoteObjects($"{Ns}.{type}");
+            var members = Net.ReadMembers(found, new[] { member }).ToList();
+            return found[members.FindIndex(m => Equals(Plain(m.Members[0].Value), value))];
+        }
+
+        private object? Read(RemoteObject target, string member)
+        {
+            MemberValue value = Net.ReadMembers(new[] { target }, new[] { member })[0].Members[0];
+            Assert.That(value.Error, Is.Null);
+            return Plain(value.Value);
+        }
+
         [Test]
         public void FindsObjectsAndCounts()
         {
@@ -81,6 +99,44 @@ namespace RemoteNET.RegressionTests
             Assert.That(total, Is.GreaterThanOrEqualTo(12));
             Assert.That(Net.CountInstances($"{Ns}.Customer"), Is.EqualTo(3));
             Assert.That(Net.CountInstances($"{Ns}.Order"), Is.EqualTo(2));
+        }
+
+        [Test]
+        public void ReadsMembersWithoutRunningGetters()
+        {
+            RemoteObject alice = Find("Customer", "Name", "Alice Cohen");
+            var members = Net.ReadMembers(new[] { alice })[0].Members.ToDictionary(m => m.Name);
+            Assert.That(Plain(members["Email"].Value), Is.EqualTo("alice@example.com"));
+            Assert.That(Plain(members["Tier"].Value), Is.EqualTo("Gold"));
+            Assert.That(members["_orders"].Value.Count, Is.EqualTo(1));
+            Assert.That(members["OrderCount"].Error, Is.EqualTo("getter-not-run"));
+
+            var withGetters = Net.ReadMembers(new[] { alice }, new[] { "OrderCount", "_orders._size", "Nope" }, runGetters: true)[0].Members;
+            Assert.That(Plain(withGetters[0].Value), Is.EqualTo(1));
+            Assert.That(Plain(withGetters[1].Value), Is.EqualTo(1));
+            Assert.That(withGetters[2].Error, Does.Contain("Nope"));
+        }
+
+        [Test]
+        public void MembersAndItemsStayPinned()
+        {
+            ObjectOrRemoteAddress products = Net.ReadStaticMembers($"{Ns}.ShopState", members: new[] { "Products" }).Members[0].Value;
+            ObjectOrRemoteAddress first = Net.ReadItems(Net.GetRemoteObject(products), count: 1).Items.Single();
+            CollectInTarget();
+            RemoteObject keyboard = Net.GetRemoteObject(first);
+            Assert.That(Read(keyboard, "Sku"), Is.EqualTo("KB-001"));
+            Assert.That(Find("Product", "Sku", "KB-001").RemoteToken, Is.EqualTo(first.RemoteAddress));
+            GC.KeepAlive(keyboard);
+        }
+
+        [Test]
+        public void ReadsPrivateStaticsAndPagesThroughCollections()
+        {
+            ObjectOrRemoteAddress products = Net.ReadStaticMembers($"{Ns}.ShopState", members: new[] { "Products" }).Members[0].Value;
+            Assert.That(products.Count, Is.EqualTo(4));
+            var page = Net.ReadItems(Net.GetRemoteObject(products), offset: 1, count: 2);
+            Assert.That((page.Total, page.HasMore, page.Items.Count), Is.EqualTo(((int?)4, true, 2)));
+            Assert.That(Read(Net.GetRemoteObject(page.Items[0]), "Sku"), Is.EqualTo("MS-002"));
         }
 
         private void CollectInTarget() => Net.GetRemoteType("System.GC").GetMethod("Collect", Type.EmptyTypes)!.Invoke(null, Array.Empty<object>());

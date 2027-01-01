@@ -21,6 +21,8 @@ namespace ScubaDiver.API
         public bool IsPinned { get; set; }
         /// <summary>Number of items, for arrays and collections</summary>
         public int? Count { get; set; }
+        /// <summary>Set when a long string was cut. Holds the full length</summary>
+        public int? FullLength { get; set; }
         public bool IsNull => IsRemoteAddress && RemoteAddress == 0;
 
         public static ObjectOrRemoteAddress FromObj(object o) =>
@@ -33,6 +35,9 @@ namespace ScubaDiver.API
 
         public static ObjectOrRemoteAddress FromType(Type type) =>
             new() { Type = type.FullName, Assembly = type.Assembly.GetName().Name, IsType = true };
+
+        public static ObjectOrRemoteAddress FromType(string fullName, string assembly) =>
+            new() { Type = fullName, Assembly = assembly, IsType = true };
 
         public override string ToString()
         {

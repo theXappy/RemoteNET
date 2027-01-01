@@ -34,6 +34,8 @@ namespace ScubaDiver
             });
             Handle<FindObjectsRequest>("/find_objects", FindObjects);
             Handle<UnpinRequest>("/unpin_many", Unpin);
+            Handle<ReadMembersRequest>("/read_members", ReadMembers);
+            Handle<ReadItemsRequest>("/read_items", ReadItems);
         }
 
         private void Handle<TRequest>(string path, Func<TRequest, object> handler) where TRequest : class
@@ -51,9 +53,21 @@ namespace ScubaDiver
         protected abstract string InspectionRuntimeName { get; }
         protected virtual FindObjectsResponse FindObjects(FindObjectsRequest request) => throw NotForThisRuntime();
         protected virtual object Unpin(UnpinRequest request) => throw NotForThisRuntime();
+        protected virtual ReadMembersResponse ReadMembers(ReadMembersRequest request) => throw NotForThisRuntime();
+        protected virtual ReadItemsResponse ReadItems(ReadItemsRequest request) => throw NotForThisRuntime();
 
         private NotSupportedException NotForThisRuntime() => new($"Not supported on {InspectionRuntimeName} targets");
 
         #endregion
+
+        protected static ObjectOrRemoteAddress DescribePrimitive(object value)
+        {
+            const int longest = 4000;
+            if (value is not string { Length: > longest } text)
+                return ObjectOrRemoteAddress.FromObj(value);
+            ObjectOrRemoteAddress start = ObjectOrRemoteAddress.FromObj(text.Substring(0, longest));
+            start.FullLength = text.Length;
+            return start;
+        }
     }
 }
