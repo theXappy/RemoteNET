@@ -44,6 +44,7 @@ namespace ScubaDiver
                 // Divert maintenance
                 {"/ping", MakePingResponse},
                 {"/die", MakeDieResponse},
+                {"/listen", MakeListenResponse},
                 {"/register_client", MakeRegisterClientResponse},
                 {"/unregister_client", MakeUnregisterClientResponse},
                 {"/help", MakeHelpResponse},
@@ -72,6 +73,12 @@ namespace ScubaDiver
             };
             AddInspectionCommands();
             _remoteHooks = new ConcurrentDictionary<int, RegisteredManagedMethodHookInfo>();
+        }
+
+        private string MakeListenResponse(ScubaDiverMessage arg)
+        {
+            _listener.Listen(IPAddress.Parse(arg.QueryString.Get("address")));
+            return "{\"status\":\"OK\"}";
         }
 
         private string MakeHelpResponse(ScubaDiverMessage arg)

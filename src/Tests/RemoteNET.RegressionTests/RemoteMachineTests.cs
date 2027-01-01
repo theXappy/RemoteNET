@@ -18,10 +18,13 @@ namespace RemoteNET.RegressionTests
         public int Port => _server.Address.Port;
         public RemoteMachine Machine { get; }
 
+        public const string Host = "127.0.0.7";
+
         public ServerHere()
         {
-            _server = new MachineServer(IPAddress.Loopback, 0, Key);
-            Machine = new RemoteMachine("127.0.0.1", Port, Key);
+            // Divers don't listen at this address unless they are told to, so it stands in for another computer
+            _server = new MachineServer(IPAddress.Parse(Host), 0, Key);
+            Machine = new RemoteMachine(Host, Port, Key);
         }
 
         public void Dispose()
@@ -68,11 +71,39 @@ namespace RemoteNET.RegressionTests
         [Test]
         public void WrongKeysAndWrongAddressesAreExplained()
         {
-            Assert.That(() => new RemoteMachine("127.0.0.1", _server.Port, ServerKey.Create()),
+            Assert.That(() => new RemoteMachine(ServerHere.Host, _server.Port, ServerKey.Create()),
                 Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.WrongKey));
             Assert.That(() => new RemoteMachine("127.0.0.1", 1, _server.Key),
                 Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.ServerUnreachable));
-            using RemoteMachine typed = new("127.0.0.1", _server.Port, _server.Key.ToLowerInvariant().Replace("-", " "));
+            using RemoteMachine typed = new(ServerHere.Host, _server.Port, _server.Key.ToLowerInvariant().Replace("-", " "));
+        }
+
+        [Test]
+        public void CallsAndHooksDontNeedTheServer()
+        {
+            using ServerHere server = new();
+            using RemoteApp app = RemoteAppFactory.Connect(server.Machine, _target.Process.Id.ToString(), RuntimeType.Managed);
+            server.Dispose();
+            CheckHook(app);
+        }
+
+        private static void CheckHook(RemoteApp app)
+        {
+            CandidateObject found = app.QueryInstances("*.ShopService", false).First();
+            RemoteObject shop = app.GetRemoteObject(found);
+            MethodInfo method = shop.GetRemoteType().GetMethods().First(m => m.Name == "Restock");
+            int calls = 0;
+            DynamifiedHookCallback callback = (HookContext _, dynamic _, dynamic[] _, ref dynamic _) => Interlocked.Increment(ref calls);
+            app.HookingManager.HookMethod(method, HarmonyPatchPosition.Prefix, callback, (RemoteObject)null!);
+            try
+            {
+                shop.Dynamify().Restock("KB-001", 1);
+                Assert.That(() => Volatile.Read(ref calls), Is.EqualTo(1).After(5000, 50));
+            }
+            finally
+            {
+                app.HookingManager.UnhookMethod(method, callback);
+            }
         }
     }
 
