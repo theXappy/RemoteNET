@@ -17,13 +17,17 @@ public class UnmanagedRemoteObject : RemoteObject
 
     private readonly RemoteApp _app;
     private RemoteObjectRef _ref;
+    /// <summary>Set for objects that came from a request about many: their type is only dumped when needed</summary>
+    private readonly ObjectOrRemoteAddress _found;
     private Type _type = null;
 
     private readonly Dictionary<Delegate, DiverCommunicator.LocalEventCallback> _eventCallbacksAndProxies;
 
-    public override ulong RemoteToken => _ref.Token;
-    public override string TypeFullName => _ref.RemoteObjectInfo.Type;
-    public override ObjectOrRemoteAddress ToOora() => ObjectOrRemoteAddress.FromToken(_ref.Token, TypeFullName);
+    private RemoteObjectRef Ref => _ref ??= ((UnmanagedRemoteApp)_app).GetRemoteObject(_found.RemoteAddress, _found.Type)._ref;
+
+    public override ulong RemoteToken => _found?.RemoteAddress ?? _ref.Token;
+    public override string TypeFullName => _found?.Type ?? _ref.RemoteObjectInfo.Type;
+    public override ObjectOrRemoteAddress ToOora() => _found ?? ObjectOrRemoteAddress.FromToken(_ref.Token, TypeFullName);
 
     internal UnmanagedRemoteObject(RemoteObjectRef reference, RemoteApp remoteApp)
     {
@@ -33,15 +37,20 @@ public class UnmanagedRemoteObject : RemoteObject
         _eventCallbacksAndProxies = new Dictionary<Delegate, DiverCommunicator.LocalEventCallback>();
     }
 
+    internal UnmanagedRemoteObject(ObjectOrRemoteAddress found, RemoteApp remoteApp) : this((RemoteObjectRef)null, remoteApp)
+    {
+        _found = found;
+    }
+
     public override Type GetRemoteType()
     {
-        return _type ??= _app.GetRemoteType(_ref.GetTypeDump());
+        return _type ??= _app.GetRemoteType(Ref.GetTypeDump());
     }
 
     public override dynamic Dynamify()
     {
         // Adding fields 
-        TypeDump typeDump = _ref.GetTypeDump();
+        TypeDump typeDump = Ref.GetTypeDump();
 
         var factory = new DynamicRemoteObjectFactory();
         return factory.Create(_app, this, typeDump);
@@ -54,7 +63,7 @@ public class UnmanagedRemoteObject : RemoteObject
 
     public (bool hasResults, ObjectOrRemoteAddress returnedValue) InvokeMethod(string methodName, params ObjectOrRemoteAddress[] args)
     {
-        InvocationResults invokeRes = _ref.InvokeMethod(methodName, Array.Empty<string>(), args);
+        InvocationResults invokeRes = Ref.InvokeMethod(methodName, Array.Empty<string>(), args);
         if (invokeRes.VoidReturnType)
         {
             return (false, null);
@@ -64,14 +73,14 @@ public class UnmanagedRemoteObject : RemoteObject
 
     public override string ToString()
     {
-        return $"{nameof(UnmanagedRemoteObject)}. Type: {_type?.FullName ?? "UNK"} Reference: [{_ref}]";
+        return $"{nameof(UnmanagedRemoteObject)}. Type: {TypeFullName} Reference: [{(object)_ref ?? _found}]";
     }
 
     public override RemoteObject Cast(Type t)
     {
         TypeDump dumpType = _app.Communicator.DumpType(t.FullName, t.Assembly.GetName().Name);
 
-        RemoteObjectRef ror = new RemoteObjectRef(_ref.RemoteObjectInfo, dumpType, _ref.CreatingCommunicator);
+        RemoteObjectRef ror = new RemoteObjectRef(Ref.RemoteObjectInfo, dumpType, Ref.CreatingCommunicator);
         return new UnmanagedRemoteObject(ror, _app);
     }
 

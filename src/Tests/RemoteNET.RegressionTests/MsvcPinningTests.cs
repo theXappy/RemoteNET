@@ -66,6 +66,14 @@ namespace RemoteNET.RegressionTests
             Assert.That(ReturnedInt32((object)customer.GetLoyaltyPoints()), Is.EqualTo(pointsBefore));
         }
 
+        [Test]
+        public void FoundObjectsArePinned()
+        {
+            RemoteObject found = _app.GetRemoteObjects($"{ModuleFilter}!Shop::Billing::Invoice").First();
+            found.GetRemoteType();
+            Assert.That(_app.Communicator.UnpinObject(found.RemoteToken), Is.True);
+        }
+
         private static long ReturnedInt32(object value) => value switch
         {
             nuint raw => unchecked((int)(uint)(ulong)raw),

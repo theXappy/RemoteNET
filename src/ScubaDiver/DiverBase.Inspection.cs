@@ -51,7 +51,7 @@ namespace ScubaDiver
         #region Differences between runtimes
 
         protected abstract string InspectionRuntimeName { get; }
-        protected virtual FindObjectsResponse FindObjects(FindObjectsRequest request) => throw NotForThisRuntime();
+        protected abstract FindObjectsResponse FindObjects(FindObjectsRequest request);
         protected virtual object Unpin(UnpinRequest request) => throw NotForThisRuntime();
         protected virtual ReadMembersResponse ReadMembers(ReadMembersRequest request) => throw NotForThisRuntime();
         protected virtual ReadItemsResponse ReadItems(ReadItemsRequest request) => throw NotForThisRuntime();
