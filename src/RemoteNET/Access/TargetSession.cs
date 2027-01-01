@@ -127,8 +127,6 @@ namespace RemoteNET.Access
             try
             {
                 hello = communicator.Request<HelloResponse>("hello");
-                // A previous client may have crashed
-                communicator.ReleaseAll();
                 if (communicator.RegisterClient())
                     return communicator;
                 communicator.Dispose();

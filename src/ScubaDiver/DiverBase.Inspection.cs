@@ -30,26 +30,12 @@ namespace ScubaDiver
                 ProcessId = Process.GetCurrentProcess().Id,
                 Features = _responseBodyCreators.Keys.Select(k => k.TrimStart('/')).ToList()
             });
-            _responseBodyCreators["/release_all"] = _ =>
-            {
-                ReleaseAll();
-                return JsonConvert.SerializeObject(Ok);
-            };
         }
-
-        private static readonly Dictionary<string, string> Ok = new() { ["status"] = "OK" };
 
         #region Differences between runtimes
 
         protected abstract string InspectionRuntimeName { get; }
-        protected abstract void ReleaseAllObjects();
 
         #endregion
-
-        /// <summary>The client is done, or a new one starts and the previous one may have crashed</summary>
-        private void ReleaseAll()
-        {
-            ReleaseAllObjects();
-        }
     }
 }
