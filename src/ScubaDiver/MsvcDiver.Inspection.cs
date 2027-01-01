@@ -16,8 +16,6 @@ namespace ScubaDiver
     {
         protected override string InspectionRuntimeName => "native";
 
-        // Nothing can be held yet
-        protected override void ReleaseAllObjects() { }
         /// <summary>
         /// Such functions get a hidden argument: where to put the result. "?A" followed by V, U or T (class, struct,
         /// union) in the place of the return type is how MSVC mangles them. Pointers and references look different.

@@ -16,10 +16,6 @@ namespace ScubaDiver
     /// <summary>Inspection commands for .NET targets</summary>
     public partial class DotNetDiver
     {
-        private readonly HandleTable _handles = new();
-
         protected override string InspectionRuntimeName => "managed";
-
-        protected override void ReleaseAllObjects() => _handles.ReleaseAll();
     }
 }
