@@ -12,4 +12,24 @@ namespace ScubaDiver.API.Interactions
         public int ProcessId { get; set; }
         public List<string> Features { get; set; }
     }
+
+    public class FindObjectsRequest
+    {
+        /// <summary>Full type name. '*' matches any text</summary>
+        public string TypeFilter { get; set; }
+        public bool IncludeDerived { get; set; }
+        /// <summary>Most objects to return. 0 only counts them</summary>
+        public int Limit { get; set; }
+    }
+
+    public class FindObjectsResponse
+    {
+        public int Total { get; set; }
+        public List<ObjectOrRemoteAddress> Items { get; set; } = new();
+    }
+
+    public class UnpinRequest
+    {
+        public List<ulong> Addresses { get; set; } = new();
+    }
 }

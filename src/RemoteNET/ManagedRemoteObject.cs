@@ -17,11 +17,17 @@ namespace RemoteNET
 
         private readonly RemoteApp _app;
         private RemoteObjectRef _ref;
+        /// <summary>Set for objects that came from a request about many: they are only dumped when needed</summary>
+        private readonly ObjectOrRemoteAddress _found;
         private Type _type = null;
 
         private readonly Dictionary<Delegate, DiverCommunicator.LocalEventCallback> _eventCallbacksAndProxies;
 
-        public override ulong RemoteToken => _ref.Token;
+        private RemoteObjectRef Ref => _ref ??= ((ManagedRemoteApp)_app).Dump(_found.RemoteAddress, _found.Type);
+
+        public override ulong RemoteToken => _found?.RemoteAddress ?? _ref.Token;
+        public override string TypeFullName => _found?.Type ?? _ref.GetTypeDump().FullTypeName;
+        public override ObjectOrRemoteAddress ToOora() => _found ?? ObjectOrRemoteAddress.FromToken(_ref.Token, TypeFullName);
 
         internal ManagedRemoteObject(RemoteObjectRef reference, RemoteApp remoteApp)
         {
@@ -31,18 +37,23 @@ namespace RemoteNET
             _eventCallbacksAndProxies = new Dictionary<Delegate, DiverCommunicator.LocalEventCallback>();
         }
 
+        internal ManagedRemoteObject(ObjectOrRemoteAddress found, RemoteApp remoteApp) : this((RemoteObjectRef)null, remoteApp)
+        {
+            _found = found;
+        }
+
         /// <summary>
         /// Gets the type of the proxied remote object, in the remote app. (This does not reutrn `typeof(RemoteObject)`)
         /// </summary>
         public new Type GetType() => GetRemoteType();
         public override Type GetRemoteType()
         {
-            return _type ??= _app.GetRemoteType(_ref.GetTypeDump());
+            return _type ??= _app.GetRemoteType(Ref.GetTypeDump());
         }
 
         public ObjectOrRemoteAddress SetField(string fieldName, ObjectOrRemoteAddress newValue)
         {
-            InvocationResults invokeRes = _ref.SetField(fieldName, newValue);
+            InvocationResults invokeRes = Ref.SetField(fieldName, newValue);
             return invokeRes.ReturnedObjectOrAddress;
 
         }
@@ -54,7 +65,7 @@ namespace RemoteNET
             string[] genericArgsFullTypeNames,
             params ObjectOrRemoteAddress[] args)
         {
-            InvocationResults invokeRes = _ref.InvokeMethod(methodName, genericArgsFullTypeNames, args);
+            InvocationResults invokeRes = Ref.InvokeMethod(methodName, genericArgsFullTypeNames, args);
             if (invokeRes.VoidReturnType)
             {
                 return (false, null);
@@ -65,7 +76,7 @@ namespace RemoteNET
         public override dynamic Dynamify()
         {
             // Adding fields 
-            TypeDump typeDump = _ref.GetTypeDump();
+            TypeDump typeDump = Ref.GetTypeDump();
 
             var factory = new DynamicRemoteObjectFactory();
             return factory.Create(_app, this, typeDump);
@@ -76,7 +87,7 @@ namespace RemoteNET
         {
             try
             {
-                _ref?.RemoteRelease();
+                ((ManagedRemoteApp)_app).UnpinLater(RemoteToken);
             }
             catch
             {
@@ -87,12 +98,12 @@ namespace RemoteNET
 
         public override string ToString()
         {
-            return $"{nameof(ManagedRemoteObject)}. Type: {_type?.FullName ?? "UNK"} Reference: [{_ref}]";
+            return $"{nameof(ManagedRemoteObject)}. Type: {TypeFullName} Reference: [{(object)_ref ?? _found}]";
         }
 
         public ObjectOrRemoteAddress GetField(string name)
         {
-            var res = _ref.GetField(name);
+            var res = Ref.GetField(name);
             return res.ReturnedObjectOrAddress;
         }
         public void EventSubscribe(string eventName, Delegate callback)
@@ -121,13 +132,13 @@ namespace RemoteNET
 
             _eventCallbacksAndProxies[callback] = callbackProxy;
 
-            _ref.EventSubscribe(eventName, callbackProxy);
+            Ref.EventSubscribe(eventName, callbackProxy);
         }
         public void EventUnsubscribe(string eventName, Delegate callback)
         {
             if (_eventCallbacksAndProxies.TryGetValue(callback, out DiverCommunicator.LocalEventCallback callbackProxy))
             {
-                _ref.EventUnsubscribe(eventName, callbackProxy);
+                Ref.EventUnsubscribe(eventName, callbackProxy);
 
                 _eventCallbacksAndProxies.Remove(callback);
             }
@@ -135,7 +146,7 @@ namespace RemoteNET
 
         public override ObjectOrRemoteAddress GetItem(ObjectOrRemoteAddress key)
         {
-            return  _ref.GetItem(key);
+            return  Ref.GetItem(key);
         }
 
         public override RemoteObject Cast(Type t)

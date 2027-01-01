@@ -1,12 +1,16 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using RemoteNET.Internal;
 using RemoteNET.Internal.Reflection.DotNet;
 using RemoteNET.Utils;
 using ScubaDiver.API;
+using ScubaDiver.API.Interactions;
 using ScubaDiver.API.Interactions.Dumps;
 using ScubaDiver.API.Utils;
 
@@ -29,7 +33,11 @@ namespace RemoteNET
                 _pinnedAddressesToRemoteObjects = new Dictionary<ulong, WeakReference<ManagedRemoteObject>>();
             }
 
-            private ManagedRemoteObject GetRemoteObjectUncached(ulong remoteAddress, string typeName, int? hashCode = null)
+            /// <summary>Addresses of collected objects. They're unpinned together, in one request</summary>
+            private readonly ConcurrentDictionary<ulong, bool> _toUnpin = new();
+            private int _unpinning;
+
+            public RemoteObjectRef Dump(ulong remoteAddress, string typeName, int? hashCode = null)
             {
                 ObjectDump od;
                 TypeDump td;
@@ -43,9 +51,7 @@ namespace RemoteNET
                     throw new AggregateException("Could not dump remote object/type.", e);
                 }
 
-
-                var remoteObject = new ManagedRemoteObject(new RemoteObjectRef(od, td, _app._managedCommunicator), _app);
-                return remoteObject;
+                return new RemoteObjectRef(od, td, _app._managedCommunicator);
             }
 
             public ManagedRemoteObject GetRemoteObject(ulong address, string typeName, int? hashcode = null)
@@ -79,18 +85,72 @@ namespace RemoteNET
                             _pinnedAddressesToRemoteObjects.Remove(address);
                             // Now let's make sure the GC'd object finalizer was also called (otherwise some "object moved" errors might happen).
                             GC.WaitForPendingFinalizers();
+                            // If it wasn't unpinned yet, it can stay pinned
+                            _toUnpin.TryRemove(address, out _);
                             // Now we need to-read the remote object since stuff might have moved
                         }
                     }
 
                     // Get remote
-                    ro = this.GetRemoteObjectUncached(address, typeName, hashcode);
+                    ro = new ManagedRemoteObject(Dump(address, typeName, hashcode), _app);
                     // Add to cache
                     weakRef = new WeakReference<ManagedRemoteObject>(ro);
                     _pinnedAddressesToRemoteObjects[ro.RemoteToken] = weakRef;
                 }
 
                 return ro;
+            }
+
+            /// <summary>Gets an object that the diver just pinned. This takes no request</summary>
+            public ManagedRemoteObject GetPinned(ObjectOrRemoteAddress oora)
+            {
+                lock (_lock)
+                {
+                    if (_pinnedAddressesToRemoteObjects.TryGetValue(oora.RemoteAddress, out WeakReference<ManagedRemoteObject> weakRef))
+                    {
+                        if (weakRef.TryGetTarget(out ManagedRemoteObject cached))
+                            return cached;
+                        GC.WaitForPendingFinalizers();
+                        _toUnpin.TryRemove(oora.RemoteAddress, out _);
+                    }
+                    ManagedRemoteObject ro = new(oora, _app);
+                    _pinnedAddressesToRemoteObjects[oora.RemoteAddress] = new WeakReference<ManagedRemoteObject>(ro);
+                    return ro;
+                }
+            }
+
+            /// <param name="find">Asks the diver for objects. Nothing is unpinned meanwhile</param>
+            public IReadOnlyList<RemoteObject> GetPinned(Func<List<ObjectOrRemoteAddress>> find)
+            {
+                lock (_lock)
+                    return find().Select(GetPinned).ToList();
+            }
+
+            /// <summary>For finalizers: it must not wait for the lock</summary>
+            public void UnpinLater(ulong address)
+            {
+                _toUnpin[address] = true;
+                if (Interlocked.Exchange(ref _unpinning, 1) == 0)
+                    Task.Delay(1000).ContinueWith(_ => UnpinCollected());
+            }
+
+            public void UnpinCollected()
+            {
+                Interlocked.Exchange(ref _unpinning, 0);
+                lock (_lock)
+                {
+                    List<ulong> addresses = _toUnpin.Keys.Where(address => _toUnpin.TryRemove(address, out _)).ToList();
+                    if (addresses.Count == 0)
+                        return;
+                    try
+                    {
+                        _app._managedCommunicator.Request<object>("unpin_many", new UnpinRequest { Addresses = addresses });
+                    }
+                    catch
+                    {
+                        // The target may be gone
+                    }
+                }
             }
         }
 
@@ -216,6 +276,14 @@ namespace RemoteNET
             return _remoteObjects.GetRemoteObject(remoteAddress, typeName, hashCode);
         }
 
+        public override RemoteObject GetRemoteObject(ObjectOrRemoteAddress oora) =>
+            oora.IsPinned ? _remoteObjects.GetPinned(oora) : base.GetRemoteObject(oora);
+
+        protected override IReadOnlyList<RemoteObject> GetRemoteObjects(Func<List<ObjectOrRemoteAddress>> find) => _remoteObjects.GetPinned(find);
+
+        internal RemoteObjectRef Dump(ulong address, string typeName) => _remoteObjects.Dump(address, typeName);
+        internal void UnpinLater(ulong address) => _remoteObjects.UnpinLater(address);
+
         //
         // Inject assemblies
         //
@@ -246,6 +314,7 @@ namespace RemoteNET
         {
             // Detach only: unregister this client but leave the diver alive for other/future clients.
             // Use RemoteApp.KillDiver() to explicitly shut the diver down.
+            _remoteObjects.UnpinCollected();
             try { _managedCommunicator?.UnregisterClient(); } catch { }
             try { _managedCommunicator?.Dispose(); } catch { }
             _managedCommunicator = null;

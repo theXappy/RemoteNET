@@ -22,6 +22,8 @@ public class UnmanagedRemoteObject : RemoteObject
     private readonly Dictionary<Delegate, DiverCommunicator.LocalEventCallback> _eventCallbacksAndProxies;
 
     public override ulong RemoteToken => _ref.Token;
+    public override string TypeFullName => _ref.RemoteObjectInfo.Type;
+    public override ObjectOrRemoteAddress ToOora() => ObjectOrRemoteAddress.FromToken(_ref.Token, TypeFullName);
 
     internal UnmanagedRemoteObject(RemoteObjectRef reference, RemoteApp remoteApp)
     {

@@ -1,10 +1,13 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using RemoteNET.Access;
 using RemoteNET.Internal.Extensions;
 using ScubaDiver.API;
+using ScubaDiver.API.Exceptions;
 
 namespace RemoteNET.RegressionTests
 {
@@ -69,6 +72,65 @@ namespace RemoteNET.RegressionTests
     {
         private const string Ns = "RemoteNET.RegressionTargets.Shop";
         private ManagedRemoteApp Net => Session.Managed;
+
+        [Test]
+        public void FindsObjectsAndCounts()
+        {
+            var found = Net.GetRemoteObjects($"{Ns}.*", out int total, limit: 3);
+            Assert.That(found, Has.Count.EqualTo(3));
+            Assert.That(total, Is.GreaterThanOrEqualTo(12));
+            Assert.That(Net.CountInstances($"{Ns}.Customer"), Is.EqualTo(3));
+            Assert.That(Net.CountInstances($"{Ns}.Order"), Is.EqualTo(2));
+        }
+
+        private void CollectInTarget() => Net.GetRemoteType("System.GC").GetMethod("Collect", Type.EmptyTypes)!.Invoke(null, Array.Empty<object>());
+
+        [Test]
+        public void ObjectsAreUnpinnedWithTheirRemoteObject()
+        {
+            ulong address = Use();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Assert.That(Use(), Is.EqualTo(address), "Not unpinned yet, so it didn't move");
+            GC.Collect();
+            Thread.Sleep(2000); // The diver is told about a second later
+            Assert.That(() => Net.Communicator.UnpinObject(address), Throws.TypeOf<RemoteException>(), "Nothing is left to unpin");
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            ulong Use()
+            {
+                RemoteObject first = Net.GetRemoteObjects($"{Ns}.ShopService").Single();
+                Assert.That(Net.GetRemoteObjects($"{Ns}.ShopService").Single(), Is.SameAs(first));
+                CollectInTarget();
+                Assert.That((object?)first.Dynamify().FindProduct("KB-001"), Is.Not.Null);
+                return first.RemoteToken;
+            }
+        }
+
+        [Test]
+        public void FindsTextAsObjects()
+        {
+            RemoteObject text = Net.GetRemoteObjects("System.String", limit: 5).First();
+            Assert.That(text.TypeFullName, Is.EqualTo("System.String"));
+            Assert.That(text.ToOora().IsRemoteAddress, Is.True);
+        }
+
+        [Test]
+        public void FoundObjectsWorkLikeAnyRemoteObject()
+        {
+            RemoteObject KeyboardOf(IEnumerable<RemoteObject> products) => products.First(p => (string)p.Dynamify().Sku == "KB-001");
+            RemoteObject keyboard = KeyboardOf(Net.GetRemoteObjects($"{Ns}.Product"));
+            dynamic product = keyboard.Dynamify();
+            Assert.That((string)product.Title, Is.EqualTo("Mechanical Keyboard"));
+            Assert.That((bool)product.IsInStock(), Is.True);
+            Assert.That(keyboard.GetRemoteType().FullName, Is.EqualTo(keyboard.TypeFullName));
+
+            // An object found in bulk is also a normal argument
+            RemoteObject order = Net.GetRemoteObjects($"{Ns}.Order").First();
+            MethodInfo equals = Net.GetRemoteType("System.Object").GetMethod("ReferenceEquals")!;
+            Assert.That(equals.Invoke(null, new object[] { keyboard, KeyboardOf(Net.GetRemoteObjects($"{Ns}.Product")) }), Is.EqualTo(true));
+            Assert.That(equals.Invoke(null, new object[] { keyboard, order }), Is.EqualTo(false));
+        }
     }
 
     [TestFixture, Category("Regression"), Category("Net10")]

@@ -17,6 +17,10 @@ namespace ScubaDiver.API
         public string Assembly { get; set; }
         public ulong RemoteAddress { get; set; }
         public string EncodedObject { get; set; }
+        /// <summary>The diver pinned the object, so a RemoteObject can be made of it without another request</summary>
+        public bool IsPinned { get; set; }
+        /// <summary>Number of items, for arrays and collections</summary>
+        public int? Count { get; set; }
         public bool IsNull => IsRemoteAddress && RemoteAddress == 0;
 
         public static ObjectOrRemoteAddress FromObj(object o) =>
