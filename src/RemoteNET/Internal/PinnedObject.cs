@@ -1,9 +1,10 @@
 using System;
 using System.Threading;
+using ScubaDiver.API;
 
-namespace ScubaDiver.API
+namespace RemoteNET.Internal
 {
-    /// <summary>One pin that the diver made for us. It's taken back when nobody uses this instance anymore</summary>
+    /// <summary>A pin that the diver made for us. It's taken back once, by <see cref="Unpin"/> or when this is collected</summary>
     internal sealed class PinnedObject
     {
         private readonly DiverCommunicator _communicator;
