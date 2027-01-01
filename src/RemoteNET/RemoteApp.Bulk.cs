@@ -42,7 +42,10 @@ public abstract partial class RemoteApp
     /// <summary>Reads members of many objects at once (.NET targets)</summary>
     /// <param name="members">Names, or paths like "Customer.Name". Null reads every field</param>
     /// <param name="runGetters">Property getters are code in the target, so they only run when this is set</param>
-    /// <returns>One result per object, in the same order</returns>
+    /// <returns>
+    /// One result per object, in the same order. Objects in them are pinned: use <see cref="GetRemoteObject(ObjectOrRemoteAddress)"/>
+    /// on each, or <see cref="DiverCommunicator.Unpin"/> if you don't need it
+    /// </returns>
     public IReadOnlyList<ObjectMembers> ReadMembers(IEnumerable<RemoteObject> objects, IEnumerable<string> members = null, bool runGetters = false)
     {
         List<RemoteObject> targets = objects.ToList();
@@ -63,6 +66,7 @@ public abstract partial class RemoteApp
         }).Results;
 
     /// <summary>Reads a part of an array or collection (.NET targets)</summary>
+    /// <returns>Objects in it are pinned, like in <see cref="ReadMembers(IEnumerable{RemoteObject}, IEnumerable{string}, bool)"/></returns>
     public ReadItemsResponse ReadItems(RemoteObject collection, int offset = 0, int count = 100)
     {
         ReadItemsResponse response = Communicator.Request<ReadItemsResponse>("read_items", new ReadItemsRequest { Target = collection.ToOora(), Offset = offset, Count = count });
@@ -82,7 +86,8 @@ public abstract partial class RemoteApp
 
     private void SetMember(ObjectOrRemoteAddress target, string member, object value)
     {
-        Communicator.Request<InvocationResults>("set_field", new FieldSetRequest { Target = target, FieldName = member, Value = ToOora(value) });
+        InvocationResults results = Communicator.Request<InvocationResults>("set_field", new FieldSetRequest { Target = target, FieldName = member, Value = ToOora(value) });
+        Communicator.Unpin(results.ReturnedObjectOrAddress);
         GC.KeepAlive(value);
     }
 
@@ -93,6 +98,7 @@ public abstract partial class RemoteApp
     /// <param name="method">Its name. On native targets, a mangled name also works</param>
     /// <param name="parameterTypes">Full names, to choose between overloads (.NET targets)</param>
     /// <param name="onUiThread">Run on the UI thread of the target (WPF and WinForms)</param>
+    /// <returns>An object in it is pinned, like in <see cref="ReadMembers(IEnumerable{RemoteObject}, IEnumerable{string}, bool)"/></returns>
     public InvocationResults Invoke(RemoteObject target, string method, IEnumerable<object> args = null, IEnumerable<string> parameterTypes = null, bool onUiThread = false)
     {
         InvocationResults results = Invoke(target.ToOora(), method, args, parameterTypes, onUiThread);
