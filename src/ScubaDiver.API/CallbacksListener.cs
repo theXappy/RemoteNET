@@ -137,7 +137,6 @@ namespace ScubaDiver.API
             else
             {
                 Console.WriteLine($"[WARN] Diver tried to trigger an event callback with unknown token value: {res.Token}");
-                Unpin(res);
 
                 // TODO: I'm not sure the usage of 'DiverError' here is good. It's sent from the Communicator's side
                 // to the Diver's side...
@@ -146,13 +145,6 @@ namespace ScubaDiver.API
             }
 
             return body;
-        }
-
-        /// <summary>Nobody handles this call, so nobody uses its objects</summary>
-        private void Unpin(CallbackInvocationRequest call)
-        {
-            call.Parameters.ForEach(_communicator.Unpin);
-            _communicator.Unpin(call.RetValue);
         }
 
         private string HandleHookCallback(string body)
@@ -204,7 +196,6 @@ namespace ScubaDiver.API
             else
             {
                 Console.WriteLine($"[WARN] Diver tried to trigger a hook callback with unknown token value: {invokeRequest.Token}");
-                Unpin(invokeRequest);
 
                 // TODO: I'm not sure the usage of 'DiverError' here is good. It's sent from the Communicator's side
                 // to the Diver's side...

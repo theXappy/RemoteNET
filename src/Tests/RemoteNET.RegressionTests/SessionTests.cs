@@ -1,12 +1,15 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using RemoteNET.Access;
+using RemoteNET.Common;
 using RemoteNET.Internal.Extensions;
 using ScubaDiver.API;
 using ScubaDiver.API.Exceptions;
+using ScubaDiver.API.Hooking;
 
 namespace RemoteNET.RegressionTests
 {
@@ -86,6 +89,41 @@ namespace RemoteNET.RegressionTests
             Assert.That(diver.UnpinObject(address), Is.True);
             Assert.That(diver.UnpinObject(address), Is.True);
             Assert.That(() => diver.UnpinObject(address), Throws.TypeOf<RemoteException>());
+        }
+
+        [Test]
+        public void TheDiverUnpinsCallbackArguments()
+        {
+            RemoteObject service = Net.GetRemoteObject(Net.QueryInstances($"{Ns}.ShopService").First());
+            MethodInfo findProduct = service.GetRemoteType().GetMethod("FindProduct")!;
+            RemoteObject? kept = null;
+            LocalHookCallback callback = (HookContext context, ObjectOrRemoteAddress instance, ObjectOrRemoteAddress[] args, ref ObjectOrRemoteAddress result) =>
+            {
+                kept = Net.GetRemoteObject(result);
+                // The call returns null instead, so only the callback gets the product
+                context.skipOriginal = true;
+                result = ObjectOrRemoteAddress.Null;
+            };
+            Net.Communicator.HookMethod(findProduct, HarmonyPatchPosition.Postfix, callback, findProduct.GetParameters().Select(p => p.ParameterType.FullName!).ToList());
+            try
+            {
+                service.Dynamify().FindProduct("KB-001");
+            }
+            finally
+            {
+                Net.Communicator.UnhookMethod(callback);
+            }
+
+            // One pin each, of their RemoteObjects. The callback ignored the service and kept the product
+            AssertOnePin(service);
+            AssertOnePin(kept!);
+
+            void AssertOnePin(RemoteObject o)
+            {
+                Assert.That(Net.Communicator.UnpinObject(o.RemoteToken), Is.True);
+                Assert.That(() => Net.Communicator.UnpinObject(o.RemoteToken), Throws.TypeOf<RemoteException>());
+                GC.KeepAlive((service, kept));
+            }
         }
 
         [Test]

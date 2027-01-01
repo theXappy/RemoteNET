@@ -212,6 +212,25 @@ namespace ScubaDiver
             Assembly = o.GetType().Assembly.GetName().Name
         };
 
+        /// <summary>Pins that last only until a callback returns, so the client has nothing to unpin</summary>
+        private sealed class CallbackPins : IDisposable
+        {
+            private readonly DotNetDiver _diver;
+            private readonly List<ulong> _addresses = new();
+
+            public CallbackPins(DotNetDiver diver) => _diver = diver;
+
+            public ObjectOrRemoteAddress Pin(object o)
+            {
+                ObjectOrRemoteAddress pinned = _diver.PinForClient(o);
+                _addresses.Add(pinned.RemoteAddress);
+                pinned.IsPinned = false;
+                return pinned;
+            }
+
+            public void Dispose() => _addresses.ForEach(address => _diver._freezer.Unpin(address));
+        }
+
         public (object instance, ulong pinnedAddress) GetObject(ulong objAddr, bool pinningRequested, string typeName, int? hashcode = null)
         {
             bool hashCodeFallback = hashcode.HasValue;
@@ -801,6 +820,7 @@ namespace ScubaDiver
         protected override HookResponse InvokeHookCallback(IPEndPoint callbacksEndpoint, int token, string stackTrace, object retValue, params object[] parameters)
         {
             ReverseCommunicator reverseCommunicator = new(callbacksEndpoint);
+            using CallbackPins pins = new(this);
 
             ObjectOrRemoteAddress[] remoteParams = new ObjectOrRemoteAddress[parameters.Length];
             for (int i = 0; i < parameters.Length; i++)
@@ -816,7 +836,7 @@ namespace ScubaDiver
                 }
                 else // Not primitive
                 {
-                    remoteParams[i] = PinForClient(parameter);
+                    remoteParams[i] = pins.Pin(parameter);
                 }
             }
 
@@ -831,7 +851,7 @@ namespace ScubaDiver
             }
             else // Not primitive
             {
-                remoteRetVal = PinForClient(retValue);
+                remoteRetVal = pins.Pin(retValue);
             }
 
 
@@ -852,6 +872,7 @@ namespace ScubaDiver
         protected override ObjectOrRemoteAddress InvokeEventCallback(IPEndPoint callbacksEndpoint, int token, string stackTrace, object retValue, params object[] parameters)
         {
             ReverseCommunicator reverseCommunicator = new(callbacksEndpoint);
+            using CallbackPins pins = new(this);
 
             ObjectOrRemoteAddress[] remoteParams = new ObjectOrRemoteAddress[parameters.Length];
             for (int i = 0; i < parameters.Length; i++)
@@ -867,7 +888,7 @@ namespace ScubaDiver
                 }
                 else // Not primitive
                 {
-                    remoteParams[i] = PinForClient(parameter);
+                    remoteParams[i] = pins.Pin(parameter);
                 }
             }
 
@@ -882,7 +903,7 @@ namespace ScubaDiver
             }
             else // Not primitive
             {
-                remoteRetVal = PinForClient(retValue);
+                remoteRetVal = pins.Pin(retValue);
             }
             
             
