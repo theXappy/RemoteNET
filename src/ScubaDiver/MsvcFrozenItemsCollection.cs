@@ -100,18 +100,6 @@ namespace ScubaDiver
             }
         }
 
-        public void UnpinAll()
-        {
-            lock (_lock)
-            {
-                foreach (ulong address in _pinCounts.Keys.ToList())
-                {
-                    _pinCounts[address] = 1;
-                    Unpin(address);
-                }
-            }
-        }
-
         private void RegisterDestructor(ulong objAddress, TypeInfo destructorType)
         {
             lock (_lock)
