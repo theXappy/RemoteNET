@@ -19,6 +19,8 @@ namespace RemoteNET
         private RemoteObjectRef _ref;
         /// <summary>Set for objects that came from a request about many: they are only dumped when needed</summary>
         private readonly ObjectOrRemoteAddress _found;
+        /// <summary>The pin that the diver made when it found the object</summary>
+        private readonly PinnedObject _pin;
         private ManagedRemoteObject _dumped;
         private Type _type = null;
 
@@ -41,6 +43,8 @@ namespace RemoteNET
         internal ManagedRemoteObject(ObjectOrRemoteAddress found, RemoteApp remoteApp) : this((RemoteObjectRef)null, remoteApp)
         {
             _found = found;
+            _pin = new PinnedObject(remoteApp.Communicator, found.RemoteAddress);
+            found.IsPinned = false;
         }
 
         /// <summary>
@@ -84,7 +88,7 @@ namespace RemoteNET
         }
 
 
-        public override void Release() => _found?.Unpin();
+        public override void Release() => _pin?.Unpin();
 
         ~ManagedRemoteObject()
         {
