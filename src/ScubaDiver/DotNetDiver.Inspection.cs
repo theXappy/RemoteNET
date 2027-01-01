@@ -58,7 +58,7 @@ namespace ScubaDiver
                 if (found.Count < request.Limit)
                     found.Add(_converter.ConvertFromIntPtr(candidate.Address, candidate.Type.MethodTable));
             }
-            response.Items = found.Select(DescribeObject).ToList();
+            response.Items = found.Select(o => DescribeObject(o)).ToList();
             return response;
         }
 
@@ -92,7 +92,7 @@ namespace ScubaDiver
 
         protected override object Unpin(UnpinRequest request) => request.Addresses.Count(_freezer.Unpin);
 
-        private void PinForClient(ObjectOrRemoteAddress info, object value)
+        protected override void PinForClient(ObjectOrRemoteAddress info, object value)
         {
             info.RemoteAddress = _freezer.Pin(value);
             info.IsPinned = true;
@@ -102,7 +102,7 @@ namespace ScubaDiver
 
         #region Values
 
-        private ObjectOrRemoteAddress Describe(object value)
+        protected override ObjectOrRemoteAddress Describe(object value, bool pin = true)
         {
             if (value == null)
                 return ObjectOrRemoteAddress.Null;
@@ -111,15 +111,18 @@ namespace ScubaDiver
                 return DescribePrimitive(value);
             if (type.IsEnum)
                 return new ObjectOrRemoteAddress { Type = type.FullName, Assembly = type.Assembly.GetName().Name, EncodedObject = value.ToString() };
-            return DescribeObject(value);
+            if (type == typeof(HarmonyWrapper.DummyParameterReplacement))
+                return new ObjectOrRemoteAddress { Type = "ref struct", Error = "This can't be read" };
+            return DescribeObject(value, pin);
         }
 
         /// <summary>Describes a value as an object, even when it's a string or a boxed number</summary>
-        private ObjectOrRemoteAddress DescribeObject(object value)
+        private ObjectOrRemoteAddress DescribeObject(object value, bool pin = true)
         {
             Type type = value.GetType();
             ObjectOrRemoteAddress info = new() { IsRemoteAddress = true, Type = type.FullName, Assembly = type.Assembly.GetName().Name };
-            PinForClient(info, value);
+            if (pin)
+                PinForClient(info, value);
             // Only types of the runtime itself, whose code is known to be safe to call
             if (value is Array array)
                 info.Count = array.Length;
@@ -408,7 +411,7 @@ namespace ScubaDiver
                 }
             };
             object result = request.OnUiThread
-                ? RunOnUiThread(instance, call)
+                ? RunOnUiThread(instance, () => RunForClient(call))
                 : call();
 
             if (method is MethodInfo info && info.ReturnType == typeof(void))
@@ -528,6 +531,12 @@ namespace ScubaDiver
                 throw new TargetInvocationException(error);
             return result;
         }
+
+        #endregion
+
+        #region Hooks
+
+        protected override bool CanHookReturn(ObserveTarget method) => method.MethodName != ".ctor";
 
         #endregion
     }

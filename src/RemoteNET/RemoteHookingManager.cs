@@ -12,7 +12,7 @@ using System.Reflection;
 
 namespace RemoteNET;
 
-public class RemoteHookingManager
+public partial class RemoteHookingManager
 {
     private readonly RemoteApp _app;
     private bool _isUnmanaged;

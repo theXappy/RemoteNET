@@ -15,11 +15,57 @@ using ScubaDiver.Hooking;
 namespace ScubaDiver
 {
     /// <summary>
-    /// What the diver keeps for its client
+    /// What the diver keeps for its client, and hooks that work without a round trip to the client: observers
     /// </summary>
     public abstract partial class DiverBase
     {
         public const int ProtocolVersion = 2;
+        private const int MaxQueuedCalls = 20_000;
+
+        [DllImport("kernel32.dll")]
+        private static extern int GetCurrentThreadId();
+
+        /// <summary>Set while a request of the client runs target code on this thread</summary>
+        [ThreadStatic] private static bool _calledByClient;
+        /// <summary>Set while our own hook code runs, so target code it triggers isn't recorded</summary>
+        [ThreadStatic] private static bool _insideHook;
+        [ThreadStatic] private static List<OpenCall> _openCalls;
+
+        /// <summary>A call with the objects in it. They're pinned when the client reads it, so unread calls pin nothing</summary>
+        private sealed class RecordedCall : CallRecord
+        {
+            internal readonly List<(ObjectOrRemoteAddress Info, object Value)> Unpinned = new();
+        }
+
+        private sealed class OpenCall
+        {
+            public Observer Observer;
+            public long StartTimestamp;
+            public RecordedCall Record;
+            /// <summary>The same for all records of one actual call, which can have several observers</summary>
+            public int Call;
+        }
+
+        private sealed class Hook
+        {
+            public string Id;
+            public int Token;
+        }
+
+        private sealed class Observer
+        {
+            public int Token;
+            public string Method;
+            public bool StackTraces;
+            /// <summary>Waiting to be read. Also the lock for the fields below</summary>
+            public readonly Queue<RecordedCall> Calls = new();
+            public long Dropped;
+            public bool Removed;
+        }
+
+        private long _callSequence;
+        private readonly ConcurrentDictionary<int, List<Hook>> _hooks = new();
+        private readonly ConcurrentDictionary<int, Observer> _observers = new();
 
         private void AddInspectionCommands()
         {
@@ -36,6 +82,9 @@ namespace ScubaDiver
             Handle<UnpinRequest>("/unpin_many", Unpin);
             Handle<ReadMembersRequest>("/read_members", ReadMembers);
             Handle<ReadItemsRequest>("/read_items", ReadItems);
+            Handle<ObserveRequest>("/observe", Observe);
+            Handle<TokensRequest>("/unhook", Unhook);
+            Handle<PollCallsRequest>("/poll_calls", PollCalls);
         }
 
         private void Handle<TRequest>(string path, Func<TRequest, object> handler) where TRequest : class
@@ -55,8 +104,273 @@ namespace ScubaDiver
         protected virtual object Unpin(UnpinRequest request) => throw NotForThisRuntime();
         protected virtual ReadMembersResponse ReadMembers(ReadMembersRequest request) => throw NotForThisRuntime();
         protected virtual ReadItemsResponse ReadItems(ReadItemsRequest request) => throw NotForThisRuntime();
+        /// <summary>Describes a value without running target code</summary>
+        protected virtual ObjectOrRemoteAddress Describe(object value, bool pin = true) => throw NotForThisRuntime();
+        /// <summary>Pins an object that was described without it. Native targets only record addresses</summary>
+        protected virtual void PinForClient(ObjectOrRemoteAddress info, object value) { }
+        /// <returns>False when a hook only sees the start of this method (managed constructors)</returns>
+        protected virtual bool CanHookReturn(ObserveTarget method) => true;
 
         private NotSupportedException NotForThisRuntime() => new($"Not supported on {InspectionRuntimeName} targets");
+
+        #endregion
+
+        protected static T RunForClient<T>(Func<T> action)
+        {
+            bool previous = _calledByClient;
+            _calledByClient = true;
+            try
+            {
+                return action();
+            }
+            finally
+            {
+                _calledByClient = previous;
+            }
+        }
+
+        #region Observers
+
+        private ObserveResponse Observe(ObserveRequest request)
+        {
+            ObserveResponse response = new();
+            foreach (ObserveTarget method in request.Methods)
+            {
+                Observer observer = new()
+                {
+                    Token = AssignCallbackToken(),
+                    Method = $"{method.TypeFullName}.{method.MethodName}|{method.DecoratedName}|{string.Join(",", method.ParametersTypeFullNames ?? new List<string>())}",
+                    StackTraces = request.StackTraces
+                };
+                try
+                {
+                    List<Hook> hooks = new();
+                    _hooks[observer.Token] = hooks;
+                    _observers[observer.Token] = observer;
+                    if (CanHookReturn(method))
+                    {
+                        // The return is hooked first: a call that starts in between is then only missed, rather than
+                        // left open forever.
+                        hooks.Add(Install(method, "Postfix",
+                            (object self, object[] args, ref object result) => CallReturned(observer, result)));
+                        hooks.Add(Install(method, "Prefix",
+                            (object self, object[] args, ref object result) => CallStarted(observer, self, args, true)));
+                    }
+                    else
+                    {
+                        hooks.Add(Install(method, "Prefix",
+                            (object self, object[] args, ref object result) => CallStarted(observer, self, args, false)));
+                    }
+                    response.Results.Add(new ObserveResult { Token = observer.Token });
+                }
+                catch (Exception ex)
+                {
+                    RemoveHooks(new[] { observer.Token });
+                    response.Results.Add(new ObserveResult { Error = ex.GetBaseException().Message });
+                }
+            }
+            return response;
+        }
+
+        private Hook Install(ObserveTarget method, string position, HarmonyWrapper.HookCallback callback)
+        {
+            FunctionHookRequest request = method.ToHookRequest(position, method.Instance?.RemoteAddress ?? 0);
+            Hook hook = new() { Id = GenerateHookId(request), Token = AssignCallbackToken() };
+            try
+            {
+                _hookingCenter.RegisterHookAndInstall(hook.Id, request.InstanceAddress, callback, hook.Token,
+                    unified => HookFunction(request, unified), ResolveInstanceAddress);
+            }
+            catch
+            {
+                _hookingCenter.UnregisterHookAndUninstall(hook.Id, hook.Token);
+                throw;
+            }
+            return hook;
+        }
+
+        private object Unhook(TokensRequest request)
+        {
+            RemoveHooks(request.Tokens);
+            return null;
+        }
+
+        private void RemoveHooks(IEnumerable<int> tokens)
+        {
+            foreach (int token in tokens)
+            {
+                if (!_hooks.TryRemove(token, out List<Hook> hooks))
+                    continue;
+                foreach (Hook hook in hooks)
+                {
+                    try
+                    {
+                        _hookingCenter.UnregisterHookAndUninstall(hook.Id, hook.Token);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Debug($"[DiverBase] Failed to remove hook {hook.Id}: {ex}");
+                    }
+                }
+                if (!_observers.TryRemove(token, out Observer observer))
+                    continue;
+                lock (observer.Calls)
+                {
+                    observer.Removed = true;
+                    observer.Calls.Clear();
+                }
+            }
+        }
+
+        /// <remarks>Runs on the target's thread. It must never throw into the target's code.</remarks>
+        private bool CallStarted(Observer observer, object self, object[] args, bool returnIsHooked)
+        {
+            if (_insideHook)
+                return true;
+            _insideHook = true;
+            try
+            {
+                List<OpenCall> open = _openCalls ??= new List<OpenCall>();
+                // Another observer of the same method was just told about this very call. When it is this observer
+                // again, the method called itself
+                int number = open.Count == 0 ? 0 : open[open.Count - 1].Call;
+                bool known = open.Count > 0 && open[open.Count - 1].Observer.Method == observer.Method &&
+                             !open.Any(c => c.Call == number && c.Observer == observer);
+                if (!known)
+                    number++;
+                RecordedCall record = new()
+                {
+                    Token = observer.Token,
+                    Sequence = Interlocked.Increment(ref _callSequence),
+                    TimeUtcTicks = DateTime.UtcNow.Ticks,
+                    ThreadId = GetCurrentThreadId(),
+                    Depth = number - 1,
+                    ByClient = _calledByClient,
+                    StackTrace = observer.StackTraces ? new StackTrace(2).ToString() : null
+                };
+                record.This = Describe(self, record);
+                record.Args = args.Select(arg => Describe(arg, record)).ToList();
+                if (returnIsHooked)
+                    open.Add(new OpenCall { Observer = observer, Record = record, Call = number, StartTimestamp = Stopwatch.GetTimestamp() });
+                else
+                    Enqueue(observer, record);
+            }
+            catch (Exception ex)
+            {
+                Logger.Debug("[DiverBase] Failed to record a call: " + ex);
+            }
+            finally
+            {
+                _insideHook = false;
+            }
+            return true;
+        }
+
+        private bool CallReturned(Observer observer, object result)
+        {
+            if (_insideHook || _openCalls == null)
+                return true;
+            long now = Stopwatch.GetTimestamp();
+            _insideHook = true;
+            try
+            {
+                int index = _openCalls.FindLastIndex(c => c.Observer == observer);
+                if (index < 0)
+                    return true;
+
+                // Calls above ours ended without returning: an exception passed through them. Another observer's record
+                // of this very call can also be above ours, and gets its own return.
+                OpenCall call = _openCalls[index];
+                for (int i = _openCalls.Count - 1; i > index; i--)
+                {
+                    if (_openCalls[i].Call == call.Call)
+                        continue;
+                    Enqueue(_openCalls[i].Observer, _openCalls[i].Record);
+                    _openCalls.RemoveAt(i);
+                }
+                _openCalls.RemoveAt(index);
+
+                call.Record.DurationUs = (now - call.StartTimestamp) * 1_000_000.0 / Stopwatch.Frequency;
+                call.Record.Returned = true;
+                call.Record.Result = Describe(result, call.Record);
+                Enqueue(observer, call.Record);
+            }
+            catch (Exception ex)
+            {
+                Logger.Debug("[DiverBase] Failed to record a return: " + ex);
+            }
+            finally
+            {
+                _insideHook = false;
+            }
+            return true;
+        }
+
+        private ObjectOrRemoteAddress Describe(object value, RecordedCall call)
+        {
+            ObjectOrRemoteAddress info = Describe(value, pin: false);
+            if (value != null && info.IsRemoteAddress)
+                call.Unpinned.Add((info, value));
+            return info;
+        }
+
+        private static void Enqueue(Observer observer, RecordedCall record)
+        {
+            lock (observer.Calls)
+            {
+                if (observer.Removed)
+                    return;
+                if (observer.Calls.Count >= MaxQueuedCalls)
+                {
+                    // The oldest calls go first
+                    observer.Calls.Dequeue();
+                    observer.Dropped++;
+                }
+                observer.Calls.Enqueue(record);
+            }
+        }
+
+        private PollCallsResponse PollCalls(PollCallsRequest request)
+        {
+            List<Observer> observers = new();
+            foreach (int token in request.Tokens)
+            {
+                if (_observers.TryGetValue(token, out Observer observer))
+                    observers.Add(observer);
+            }
+
+            Stopwatch waited = Stopwatch.StartNew();
+            while (waited.ElapsedMilliseconds < Math.Min(request.WaitMs, 5000) && observers.All(o => o.Calls.Count == 0))
+                Thread.Sleep(10);
+
+            PollCallsResponse response = new();
+            while (response.Calls.Count < request.Max && TakeOldest(observers) is { } record)
+            {
+                record.Unpinned.ForEach(o => PinForClient(o.Info, o.Value));
+                response.Calls.Add(record);
+            }
+            response.Dropped = observers.Sum(o => o.Dropped);
+            return response;
+        }
+
+        private static RecordedCall TakeOldest(List<Observer> observers)
+        {
+            Observer oldest = null;
+            long sequence = long.MaxValue;
+            foreach (Observer observer in observers)
+            {
+                lock (observer.Calls)
+                {
+                    if (observer.Calls.Count == 0 || observer.Calls.Peek().Sequence >= sequence)
+                        continue;
+                    (oldest, sequence) = (observer, observer.Calls.Peek().Sequence);
+                }
+            }
+            if (oldest == null)
+                return null;
+            lock (oldest.Calls)
+                return oldest.Calls.Count > 0 ? oldest.Calls.Dequeue() : null;
+        }
 
         #endregion
 

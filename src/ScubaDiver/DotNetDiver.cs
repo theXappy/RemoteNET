@@ -1046,7 +1046,7 @@ namespace ScubaDiver
             if (request == null)
                 return QuickError("Failed to deserialize body");
             if (request.Target != null)
-                return JsonConvert.SerializeObject(Call(request));
+                return JsonConvert.SerializeObject(RunForClient(() => Call(request)));
 
             // Need to figure target instance and the target type.
             // In case of a static call the target instance stays null.
