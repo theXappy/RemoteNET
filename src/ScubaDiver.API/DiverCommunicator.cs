@@ -43,7 +43,6 @@ namespace ScubaDiver.API
 
         private readonly ConcurrentQueue<ulong> _toUnpin = new();
         private int _unpinning;
-        private bool _holds;
         private bool _disposed;
 
         /// <summary>Set while a message of the diver is parsed: who unpins the objects in it</summary>
@@ -166,13 +165,6 @@ namespace ScubaDiver.API
             }
         }
 
-        /// <summary>Like <see cref="Request{TResponse}"/>, for what makes the diver keep objects or hooks for us. Disposing releases them</summary>
-        public TResponse RequestAndHold<TResponse>(string path, object body) where TResponse : class
-        {
-            _holds = true;
-            return Request<TResponse>(path, body);
-        }
-
         /// <summary>Unpins an object soon, together with others</summary>
         internal void UnpinLater(ulong address)
         {
@@ -198,9 +190,6 @@ namespace ScubaDiver.API
                 // The target may be gone
             }
         }
-
-        /// <summary>Makes the diver drop all that it keeps for its client. It has one client at a time</summary>
-        public void ReleaseAll() => Request<object>("release_all");
 
         /// <summary>
         /// Makes the diver listen at another address of its computer too, so that other computers can connect to it.
@@ -670,18 +659,8 @@ namespace ScubaDiver.API
 
         public void Dispose()
         {
+            UnpinQueued();
             _disposed = true;
-            if (_holds)
-            {
-                try
-                {
-                    ReleaseAll();
-                }
-                catch
-                {
-                    // The target may be gone
-                }
-            }
             if (_httpClient != null)
             {
                 try

@@ -24,17 +24,18 @@ public partial class RemoteHookingManager
 
     /// <summary>Records calls of methods, for <see cref="ReadCalls"/></summary>
     /// <returns>A token or an error for each method, in the same order</returns>
-    public IReadOnlyList<ObserveResult> RecordCalls(ObserveRequest request) => _app.Communicator.RequestAndHold<ObserveResponse>("observe", request).Results;
+    public IReadOnlyList<ObserveResult> RecordCalls(ObserveRequest request) => _app.Communicator.Request<ObserveResponse>("observe", request).Results;
 
     /// <summary>Takes the calls that were recorded since the last time</summary>
+    /// <param name="tokens">From <see cref="RecordCalls"/></param>
     /// <param name="waitMs">How long to wait for the first one</param>
-    public PollCallsResponse ReadCalls(int max = 1000, int waitMs = 0) =>
-        _app.Communicator.Request<PollCallsResponse>("poll_calls", new PollCallsRequest { Max = max, WaitMs = waitMs });
+    public PollCallsResponse ReadCalls(IEnumerable<int> tokens, int max = 1000, int waitMs = 0) =>
+        _app.Communicator.Request<PollCallsResponse>("poll_calls", new PollCallsRequest { Tokens = tokens.ToList(), Max = max, WaitMs = waitMs });
 
     /// <summary>Skips a method or replaces its result, whenever the rule's conditions hold</summary>
     /// <returns>A token for <see cref="Remove"/></returns>
-    public int AddRule(AddRuleRequest rule) => _app.Communicator.RequestAndHold<ObserveResult>("add_rule", rule).Token;
+    public int AddRule(AddRuleRequest rule) => _app.Communicator.Request<ObserveResult>("add_rule", rule).Token;
 
-    /// <summary>Stops recordings and rules. No tokens means all of them</summary>
+    /// <summary>Stops recordings and rules. Calls that weren't read yet are lost</summary>
     public void Remove(params int[] tokens) => _app.Communicator.Request<object>("unhook", new TokensRequest { Tokens = tokens.ToList() });
 }

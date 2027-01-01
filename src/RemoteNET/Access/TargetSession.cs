@@ -39,7 +39,7 @@ namespace RemoteNET.Access
 
     /// <summary>
     /// A connection to a target with everything it has to offer: its .NET side, its native side and its memory.
-    /// Disposing it releases all that was held in the target, and leaves the diver ready for the next connection.
+    /// Disposing it only closes the connection: release objects and remove hooks before. Other clients are never affected.
     /// </summary>
     public abstract class TargetSession : IDisposable
     {
@@ -131,8 +131,6 @@ namespace RemoteNET.Access
             try
             {
                 hello = communicator.Request<HelloResponse>("hello");
-                // A previous client may have crashed
-                communicator.ReleaseAll();
                 if (communicator.RegisterClient())
                     return communicator;
                 communicator.Dispose();
