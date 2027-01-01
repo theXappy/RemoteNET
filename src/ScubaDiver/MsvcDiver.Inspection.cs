@@ -56,6 +56,13 @@ namespace ScubaDiver
 
         #endregion
 
+        protected override ObjectOrRemoteAddress Describe(object value, bool pin = true) => value switch
+        {
+            null => ObjectOrRemoteAddress.Null,
+            NativeObject native => ObjectOrRemoteAddress.FromToken(native.Address, native.TypeInfo.FullTypeName),
+            _ => DescribePrimitive(value)
+        };
+
         private InvocationResults Call(InvocationRequest request)
         {
             if (request.OnUiThread)
@@ -114,11 +121,49 @@ namespace ScubaDiver
             return ObjectOrRemoteAddress.FromObj((ulong)copy);
         }
 
+        #region Hooks
+
+        protected override object ReadPath(string path, object instance, object[] args)
+        {
+            if (path == "this")
+                return (instance as NativeObject)?.Address ?? 0;
+            if (path.StartsWith("arg") && int.TryParse(path.Substring(3), out int index) && index < args.Length)
+            {
+                return args[index] switch
+                {
+                    NativeObject native => native.Address,
+                    var other => other
+                };
+            }
+            throw new ArgumentException($"'{path}' is not 'this' or one of the arguments. Members can't be read on native targets");
+        }
+
+        protected override object ToResult(ObserveTarget method, ObjectOrRemoteAddress value)
+        {
+            if (value.IsType)
+                throw new ArgumentException("A type can't be returned from a native function");
+            object result = value.IsRemoteAddress ? (nuint)value.RemoteAddress : PrimitivesEncoder.Decode(value.EncodedObject, value.Type);
+            return result is string
+                ? throw new ArgumentException("Returning text from a native function is not supported")
+                : result;
+        }
+
+        protected override string RiskOfHooking(ObserveTarget method)
+        {
+            if (method.DecoratedName?.EndsWith("ZZ") == true)
+                return "This function takes a variable number of arguments. Hooking those can crash the target";
+            if (ReturnsClassByValue(method.DecoratedName))
+                return "This function returns a class by value. Its arguments can't be read correctly";
+            return null;
+        }
+
         /// <summary>
         /// Such functions get a hidden argument: where to put the result. "?A" followed by V, U or T (class, struct,
         /// union) in the place of the return type is how MSVC mangles them. Pointers and references look different.
         /// </summary>
         private static bool ReturnsClassByValue(string mangledName) =>
             mangledName != null && Regex.IsMatch(mangledName, @"@@[A-Z]{2,4}\?[A-D][VUT]");
+
+        #endregion
     }
 }

@@ -86,23 +86,19 @@ public partial class RemoteHookingManager
 
         methodHooks.Add(hookAction, new PositionedLocalHook(hookAction, wrappedHook, pos, instanceAddress));
 
-        List<string> parametersTypeFullNames;
-        if (methodToHook is IRttiMethodBase rttiMethod)
-        {
-            // Skipping 'this' parameter for instance methods
-            int skipCount = methodToHook.IsStatic ? 0 : 1;
-            // RawTypeFullName, not TypeFullName: the diver matches on the demangled C++ name it dumped, and resolving
-            // a parameter's .NET type (e.g. reading MethodInfo.GetParameters()[i].ParameterType) must not change it.
-            parametersTypeFullNames =
-                rttiMethod.LazyParamInfos.Skip(skipCount).Select(prm => prm.TypeResolver.RawTypeFullName).ToList();
-        }
-        else
-        {
-            parametersTypeFullNames =
-                methodToHook.GetParameters().Select(prm => prm.ParameterType.FullName).ToList();
-        }
+        return _app.Communicator.HookMethod(methodToHook, pos, wrappedHook, ParameterTypeNames(methodToHook), instanceAddress);
+    }
 
-        return _app.Communicator.HookMethod(methodToHook, pos, wrappedHook, parametersTypeFullNames, instanceAddress);
+    private static List<string> ParameterTypeNames(MethodBase method)
+    {
+        if (method is not IRttiMethodBase rttiMethod)
+            return method.GetParameters().Select(prm => prm.ParameterType.FullName).ToList();
+
+        // Skipping 'this' parameter for instance methods
+        int skipCount = method.IsStatic ? 0 : 1;
+        // RawTypeFullName, not TypeFullName: the diver matches on the demangled C++ name it dumped, and resolving
+        // a parameter's .NET type (e.g. reading MethodInfo.GetParameters()[i].ParameterType) must not change it.
+        return rttiMethod.LazyParamInfos.Skip(skipCount).Select(prm => prm.TypeResolver.RawTypeFullName).ToList();
     }
 
     /// <summary>
