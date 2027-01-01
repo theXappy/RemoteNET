@@ -17,6 +17,8 @@ public class UnmanagedRemoteObject : RemoteObject
 
     private readonly RemoteApp _app;
     private RemoteObjectRef _ref;
+    /// <summary>The wrapper that our reference is from, if it isn't our own. That one unpins the object</summary>
+    private UnmanagedRemoteObject _owner;
     private Type _type = null;
 
     private readonly Dictionary<Delegate, DiverCommunicator.LocalEventCallback> _eventCallbacksAndProxies;
@@ -67,6 +69,20 @@ public class UnmanagedRemoteObject : RemoteObject
         return (true, invokeRes.ReturnedObjectOrAddress);
     }
 
+    ~UnmanagedRemoteObject()
+    {
+        if (_owner != null)
+            return;
+        try
+        {
+            _ref?.RemoteRelease();
+        }
+        catch
+        {
+            // Remote process might be gone; never let finalizer exceptions crash the host.
+        }
+    }
+
     public override string ToString()
     {
         return $"{nameof(UnmanagedRemoteObject)}. Type: {_type?.FullName ?? "UNK"} Reference: [{_ref}]";
@@ -77,7 +93,7 @@ public class UnmanagedRemoteObject : RemoteObject
         TypeDump dumpType = _app.Communicator.DumpType(t.FullName, t.Assembly.GetName().Name);
 
         RemoteObjectRef ror = new RemoteObjectRef(_ref.RemoteObjectInfo, dumpType, _ref.CreatingCommunicator);
-        return new UnmanagedRemoteObject(ror, _app);
+        return new UnmanagedRemoteObject(ror, _app) { _owner = this };
     }
 
     /// <summary>

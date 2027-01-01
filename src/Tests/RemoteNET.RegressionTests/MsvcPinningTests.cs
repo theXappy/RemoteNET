@@ -1,3 +1,5 @@
+using ScubaDiver.API.Exceptions;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using RemoteNET.Access;
 
@@ -64,6 +66,39 @@ namespace RemoteNET.RegressionTests
             Assert.That(ReadPointer(address), Is.EqualTo(vftableBefore),
                 "The pinned object's vftable changed after delete (its destructor ran).\n" + _target.OutputSoFar);
             Assert.That(ReturnedInt32((object)customer.GetLoyaltyPoints()), Is.EqualTo(pointsBefore));
+        }
+
+        /// <summary>Its wrappers can be collected once this returns</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void Use(Func<object> getWrapper) => getWrapper();
+
+        private static void CollectWrappers()
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        [Test]
+        public void CollectedWrappersUnpinTheirObjects()
+        {
+            CandidateObject candidate = _app.QueryInstances($"{ModuleFilter}!Shop::Product").First();
+            void AssertPins(int count)
+            {
+                for (int i = 0; i < count; i++)
+                    Assert.That(_app.Communicator.UnpinObject(candidate.Address), Is.True);
+                Assert.That(() => _app.Communicator.UnpinObject(candidate.Address), Throws.TypeOf<RemoteException>());
+            }
+
+            Use(() => _app.GetRemoteObject(candidate));
+            CollectWrappers();
+            AssertPins(0);
+
+            // A cast uses the pin of the original
+            RemoteObject product = _app.GetRemoteObject(candidate);
+            Use(() => product.Cast(_app.GetRemoteType("Shop::Entity", "MsvcShop.exe")));
+            CollectWrappers();
+            AssertPins(1);
+            GC.KeepAlive(product);
         }
 
         private static long ReturnedInt32(object value) => value switch
