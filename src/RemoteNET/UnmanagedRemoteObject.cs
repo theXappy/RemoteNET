@@ -19,11 +19,13 @@ public class UnmanagedRemoteObject : RemoteObject
     private RemoteObjectRef _ref;
     /// <summary>Set for objects that came from a request about many: their type is only dumped when needed</summary>
     private readonly ObjectOrRemoteAddress _found;
+    /// <summary>The wrapper that our reference is from, if it isn't our own. That one unpins the object</summary>
+    private UnmanagedRemoteObject _owner;
     private Type _type = null;
 
     private readonly Dictionary<Delegate, DiverCommunicator.LocalEventCallback> _eventCallbacksAndProxies;
 
-    private RemoteObjectRef Ref => _ref ??= ((UnmanagedRemoteApp)_app).GetRemoteObject(_found.RemoteAddress, _found.Type)._ref;
+    private RemoteObjectRef Ref => _ref ??= (_owner = ((UnmanagedRemoteApp)_app).GetRemoteObject(_found.RemoteAddress, _found.Type))._ref;
 
     public override ulong RemoteToken => _found?.RemoteAddress ?? _ref.Token;
     public override string TypeFullName => _found?.Type ?? _ref.RemoteObjectInfo.Type;
@@ -73,6 +75,20 @@ public class UnmanagedRemoteObject : RemoteObject
         return (true, invokeRes.ReturnedObjectOrAddress);
     }
 
+    ~UnmanagedRemoteObject()
+    {
+        if (_owner != null)
+            return;
+        try
+        {
+            _ref?.RemoteRelease();
+        }
+        catch
+        {
+            // Remote process might be gone; never let finalizer exceptions crash the host.
+        }
+    }
+
     public override string ToString()
     {
         return $"{nameof(UnmanagedRemoteObject)}. Type: {TypeFullName} Reference: [{(object)_ref ?? _found}]";
@@ -83,7 +99,7 @@ public class UnmanagedRemoteObject : RemoteObject
         TypeDump dumpType = _app.Communicator.DumpType(t.FullName, t.Assembly.GetName().Name);
 
         RemoteObjectRef ror = new RemoteObjectRef(Ref.RemoteObjectInfo, dumpType, Ref.CreatingCommunicator);
-        return new UnmanagedRemoteObject(ror, _app);
+        return new UnmanagedRemoteObject(ror, _app) { _owner = this };
     }
 
     /// <summary>
