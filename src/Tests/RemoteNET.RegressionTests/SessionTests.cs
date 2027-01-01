@@ -46,6 +46,7 @@ namespace RemoteNET.RegressionTests
 
         protected static object? Plain(ObjectOrRemoteAddress value) => value.IsNull ? null : PrimitivesEncoder.Decode(value);
         protected static object? Plain(InvocationResults results) => Plain(results.ReturnedObjectOrAddress!);
+        protected static ObjectOrRemoteAddress V(object value) => ObjectOrRemoteAddress.FromObj(value);
 
         protected static List<CallRecord> Collect(RemoteApp side, int count, params int[] tokens)
         {
@@ -218,7 +219,8 @@ namespace RemoteNET.RegressionTests
             RemoteObject service = Net.GetRemoteObjects($"{Ns}.ShopService").Single();
             var results = Net.HookingManager.RecordCalls(new ObserveRequest
             {
-                Methods = { Method("ShopService", "FindProduct", "System.String"), Method("Order", "Total", "System.Decimal"), Method("Order", "Nope") }
+                Methods = { Method("ShopService", "FindProduct", "System.String"), Method("Order", "Total", "System.Decimal"), Method("Order", "Nope") },
+                Capture = new() { "this" }
             });
             Assert.That(results[0].Error, Is.Null);
             Assert.That(results[2].Error, Is.Not.Null);
@@ -246,6 +248,26 @@ namespace RemoteNET.RegressionTests
 
             Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
             Assert.That(Net.HookingManager.ReadCalls(twice, waitMs: 300).Calls, Is.Empty, "Unhooked methods must not be recorded");
+        }
+
+        [Test]
+        public void RulesChangeResultsOnlyWhenTheirConditionHolds()
+        {
+            RemoteObject cable = Find("Product", "Sku", "CB-004"), monitor = Find("Product", "Sku", "MN-003");
+            foreach (string action in new[] { AddRuleRequest.ReplaceResult, AddRuleRequest.Skip })
+            {
+                int token = Net.HookingManager.AddRule(new AddRuleRequest
+                {
+                    Method = Method("Product", "IsInStock"),
+                    Conditions = { new RuleCondition { Path = "this.Sku", Op = "==", Value = V("MN-003") } },
+                    Action = action,
+                    Result = V(true)
+                });
+                Assert.That(Plain(Net.Invoke(monitor, "IsInStock")), Is.EqualTo(true), action);
+                Net.HookingManager.Remove(token);
+                Assert.That(Plain(Net.Invoke(monitor, "IsInStock")), Is.EqualTo(false), action + " must end when it is removed");
+            }
+            Assert.That(Plain(Net.Invoke(cable, "IsInStock")), Is.EqualTo(true));
         }
 
         [Test]
@@ -329,6 +351,32 @@ namespace RemoteNET.RegressionTests
                     Net.GetRemoteObject(Net.InvokeStatic(type, null, ".ctor", new object[] { "T-2", "Test", 5m, 7 }).ReturnedObjectOrAddress!);
             }
         }
+
+        [Test]
+        public async Task TwoClientsDontDisturbEachOther()
+        {
+            RemoteObject cable = Find("Product", "Sku", "CB-004"), service = Net.GetRemoteObjects($"{Ns}.ShopService").Single();
+            RemoteObject created = Net.GetRemoteObject(Net.InvokeStatic($"{Ns}.Product", null, ".ctor", new object[] { "T-2", "Test", 5m, 7 }).ReturnedObjectOrAddress!);
+            ObserveRequest findProduct = new() { Methods = { Method("ShopService", "FindProduct", "System.String") } };
+            int rule = Net.HookingManager.AddRule(new AddRuleRequest { Method = Method("Product", "IsInStock"), Action = AddRuleRequest.Skip, Result = V(false) });
+            int mine = Net.HookingManager.RecordCalls(findProduct).Single().Token;
+
+            LocalTargetSession other = await LocalTargetSession.ConnectAsync(Target.Process);
+            int theirs = other.Managed.HookingManager.RecordCalls(findProduct).Single().Token;
+            Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
+            Assert.That(Collect(other.Managed, 1, theirs).Single().Token, Is.EqualTo(theirs));
+            Assert.That(Collect(Net, 1, mine).Single().Token, Is.EqualTo(mine), "Reading takes only our own calls");
+            other.Managed.HookingManager.Remove(theirs);
+            other.Dispose();
+
+            CollectInTarget();
+            Assert.That(Read(created, "Stock"), Is.EqualTo(7), "Our objects stay pinned");
+            Assert.That(Plain(Net.Invoke(cable, "IsInStock")), Is.EqualTo(false), "Our rules stay");
+            Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
+            Assert.That(Collect(Net, 1, mine), Has.Count.EqualTo(1), "Our recordings stay");
+            Net.HookingManager.Remove(rule, mine);
+            Assert.That(Plain(Net.Invoke(cable, "IsInStock")), Is.EqualTo(true));
+        }
     }
 
     [TestFixture, Category("Regression"), Category("Net10")]
@@ -356,6 +404,18 @@ namespace RemoteNET.RegressionTests
 
         private ulong AddressOf(string type, int index) => Target.StdoutLines.Select(l => l.Trim().Split(' '))
             .Where(p => p.Length == 3 && p[0] == "OBJ" && p[1] == type).Select(p => Convert.ToUInt64(p[2], 16)).ElementAt(index);
+
+        private ObserveTarget Method(string type, string name)
+        {
+            var method = Native.Communicator.DumpType(type, "MsvcShop.exe").Methods.First(m => m.Name == name);
+            return new ObserveTarget
+            {
+                TypeFullName = "MsvcShop.exe!" + type,
+                MethodName = name,
+                DecoratedName = method.DecoratedName,
+                ParametersTypeFullNames = method.Parameters.Select(p => p.FullTypeName).ToList()
+            };
+        }
 
         [Test]
         public void FindsExactlyTheLiveObjects()
@@ -390,6 +450,48 @@ namespace RemoteNET.RegressionTests
             RemoteObject target = Find("Shop::Product").Single(p => p.RemoteToken == keyboard);
             Assert.That(Int(Native.Invoke(target, "GetId")), Is.EqualTo(777));
             Session.Memory.Write(keyboard + (ulong)offset, BitConverter.GetBytes(101));
+        }
+
+        [Test]
+        public void TwoObserversOfOneMethodBothSeeTheWholeCall()
+        {
+            RemoteObject keyboard = Find("Shop::Product").Single(p => p.RemoteToken == AddressOf("Shop::Product", 0));
+            int[] tokens = Enumerable.Range(0, 2).Select(_ => Native.HookingManager.RecordCalls(new ObserveRequest { Methods = { Method("Shop::Product", "GetStock") } }).Single().Token).ToArray();
+            Native.Invoke(keyboard, "GetStock");
+            Native.Invoke(keyboard, "GetStock");
+            List<CallRecord> calls = Collect(Native, 4, tokens);
+            Native.HookingManager.Remove(tokens);
+            Assert.That(calls.Select(c => c.Token), Is.EquivalentTo(tokens.Concat(tokens)));
+            Assert.That(calls.Select(c => c.Returned), Is.All.True);
+            Assert.That(calls.Select(c => c.DurationUs), Is.All.GreaterThanOrEqualTo(0));
+            Assert.That(calls.Select(c => c.Depth), Is.All.Zero);
+        }
+
+        [Test]
+        public void ObservesFunctionsThatReturnDoubles()
+        {
+            RemoteObject keyboard = Find("Shop::Product").Single(p => p.RemoteToken == AddressOf("Shop::Product", 0));
+            var result = Native.HookingManager.RecordCalls(new ObserveRequest { Methods = { Method("Shop::Product", "PriceFor") } }).Single();
+            Assert.That(result.Error, Is.Null);
+            Assert.That(Plain(Native.Invoke(keyboard, "PriceFor", new object[] { 3 })), Is.EqualTo(1049.70).Within(0.001), "A hook must not change the result");
+            CallRecord call = Collect(Native, 1, result.Token).First();
+            Native.HookingManager.Remove(result.Token);
+            Assert.That(call.This.RemoteAddress, Is.EqualTo(keyboard.RemoteToken));
+            Assert.That(call.Returned, Is.True);
+            Assert.That(call.ByClient, Is.True);
+            Assert.That(Plain(call.Result), Is.EqualTo(1049.70).Within(0.001));
+        }
+
+        [Test]
+        public void RulesReplaceIntegersAndDoubles()
+        {
+            RemoteObject keyboard = Find("Shop::Product").Single(p => p.RemoteToken == AddressOf("Shop::Product", 0));
+            int stock = Native.HookingManager.AddRule(new AddRuleRequest { Method = Method("Shop::Product", "GetStock"), Action = AddRuleRequest.Skip, Result = V(99) });
+            int price = Native.HookingManager.AddRule(new AddRuleRequest { Method = Method("Shop::Product", "PriceFor"), Action = AddRuleRequest.ReplaceResult, Result = V(1.25) });
+            Assert.That(Int(Native.Invoke(keyboard, "GetStock")), Is.EqualTo(99));
+            Assert.That(Plain(Native.Invoke(keyboard, "PriceFor", new object[] { 3 })), Is.EqualTo(1.25));
+            Native.HookingManager.Remove(stock, price);
+            Assert.That(Int(Native.Invoke(keyboard, "GetStock")), Is.EqualTo(12));
         }
 
         [Test]
