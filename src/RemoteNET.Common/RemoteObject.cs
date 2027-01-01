@@ -8,7 +8,12 @@ namespace RemoteNET;
 
 public abstract class RemoteObject
 {
+    /// <summary>The address. It stays the same as long as we use the object</summary>
     public abstract ulong RemoteToken { get; }
+    /// <summary>Known without asking the target, unlike <see cref="GetRemoteType"/></summary>
+    public abstract string TypeFullName { get; }
+    /// <summary>How the target recognizes this object, with what is known about it so far</summary>
+    public abstract ObjectOrRemoteAddress ToOora();
 
     public abstract dynamic Dynamify();
 

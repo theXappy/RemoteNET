@@ -24,12 +24,11 @@ namespace RemoteNET.Internal.Reflection.DotNet
             }
             else if (parameter is RemoteObject remoteArg)
             {
-                return ObjectOrRemoteAddress.FromToken(remoteArg.RemoteToken, remoteArg.GetRemoteType().FullName);
+                return remoteArg.ToOora();
             }
             else if (parameter is DynamicRemoteObject dro)
             {
-                RemoteObject originRemoteObject = dro.__ro;
-                return ObjectOrRemoteAddress.FromToken(originRemoteObject.RemoteToken, originRemoteObject.GetRemoteType().FullName);
+                return dro.__ro.ToOora();
             }
             else if (parameter is Type t)
             {

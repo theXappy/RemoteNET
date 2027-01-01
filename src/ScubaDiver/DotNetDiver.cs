@@ -342,59 +342,53 @@ namespace ScubaDiver
                 RefreshRuntime();
                 lock (_clrMdLock)
                 {
-                    foreach (ClrObject clrObj in _runtime.Heap.EnumerateObjects())
+                    foreach (ClrObject clrObj in MatchingObjects(filter, includeDerived: false))
                     {
-                        if (clrObj.IsFree)
-                            continue;
+                        string objType = clrObj.Type.Name;
+                        ulong mt = clrObj.Type.MethodTable;
+                        int hashCode = 0;
 
-                        string objType = clrObj.Type?.Name ?? "Unknown";
-                        if (filter(objType))
+                        if (dumpHashcodes)
                         {
-                            ulong mt = clrObj.Type.MethodTable;
-                            int hashCode = 0;
-
-                            if (dumpHashcodes)
+                            object instance = null;
+                            try
                             {
-                                object instance = null;
-                                try
-                                {
-                                    instance = _converter.ConvertFromIntPtr(clrObj.Address, mt);
-                                }
-                                catch (Exception)
-                                {
-                                    // Exiting heap enumeration and signaling that this trial has failed.
-                                    anyErrors = true;
-                                    break;
-                                }
-
-                                // We got the object in our hands so we haven't spotted a GC collection or anything else scary
-                                // now getting the hashcode which is itself a challenge since 
-                                // objects might (very rudely) throw exceptions on this call.
-                                // I'm looking at you, System.Reflection.Emit.SignatureHelper
-                                //
-                                // We don't REALLY care if we don't get a has code. It just means those objects would
-                                // be a bit more hard to grab later.
-                                try
-                                {
-                                    hashCode = instance.GetHashCode();
-                                }
-                                catch
-                                {
-                                    // TODO: Maybe we need a boolean in HeapObject to indicate we couldn't get the hashcode...
-                                    hashCode = 0;
-                                }
+                                instance = _converter.ConvertFromIntPtr(clrObj.Address, mt);
+                            }
+                            catch (Exception)
+                            {
+                                // Exiting heap enumeration and signaling that this trial has failed.
+                                anyErrors = true;
+                                break;
                             }
 
-                            objects.Add(new HeapDump.HeapObject()
+                            // We got the object in our hands so we haven't spotted a GC collection or anything else scary
+                            // now getting the hashcode which is itself a challenge since 
+                            // objects might (very rudely) throw exceptions on this call.
+                            // I'm looking at you, System.Reflection.Emit.SignatureHelper
+                            //
+                            // We don't REALLY care if we don't get a has code. It just means those objects would
+                            // be a bit more hard to grab later.
+                            try
                             {
-                                Address = clrObj.Address,
-                                Type = objType,
-                                HashCode = hashCode,
-                                // No need to mask the Method Table in the .NET diver
-                                XoredMethodTable = clrObj.Type.MethodTable,
-                                XorMask = 0
-                            });
+                                hashCode = instance.GetHashCode();
+                            }
+                            catch
+                            {
+                                // TODO: Maybe we need a boolean in HeapObject to indicate we couldn't get the hashcode...
+                                hashCode = 0;
+                            }
                         }
+
+                        objects.Add(new HeapDump.HeapObject()
+                        {
+                            Address = clrObj.Address,
+                            Type = objType,
+                            HashCode = hashCode,
+                            // No need to mask the Method Table in the .NET diver
+                            XoredMethodTable = clrObj.Type.MethodTable,
+                            XorMask = 0
+                        });
                     }
                 }
                 if (!anyErrors)
