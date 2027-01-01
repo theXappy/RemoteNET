@@ -119,7 +119,7 @@ namespace ScubaDiver.API
 
         private string HandleEventCallback(string body)
         {
-            CallbackInvocationRequest res = _communicator.Receive<CallbackInvocationRequest>(body, _withErrors);
+            CallbackInvocationRequest res = JsonConvert.DeserializeObject<CallbackInvocationRequest>(body, _withErrors);
             if (_tokensToEventHandlers.TryGetValue(res.Token, out LocalEventCallback callbackFunction))
             {
                 (bool voidReturnType, ObjectOrRemoteAddress callbackRes) = callbackFunction.Invoke(
@@ -137,6 +137,7 @@ namespace ScubaDiver.API
             else
             {
                 Console.WriteLine($"[WARN] Diver tried to trigger an event callback with unknown token value: {res.Token}");
+                Unpin(res);
 
                 // TODO: I'm not sure the usage of 'DiverError' here is good. It's sent from the Communicator's side
                 // to the Diver's side...
@@ -147,9 +148,16 @@ namespace ScubaDiver.API
             return body;
         }
 
+        /// <summary>Nobody handles this call, so nobody uses its objects</summary>
+        private void Unpin(CallbackInvocationRequest call)
+        {
+            call.Parameters.ForEach(_communicator.Unpin);
+            _communicator.Unpin(call.RetValue);
+        }
+
         private string HandleHookCallback(string body)
         {
-            CallbackInvocationRequest invokeRequest = _communicator.Receive<CallbackInvocationRequest>(body, _withErrors);
+            CallbackInvocationRequest invokeRequest = JsonConvert.DeserializeObject<CallbackInvocationRequest>(body, _withErrors);
             if (_tokensToHookCallbacks.TryGetValue(invokeRequest.Token, out var hookAndMethod))
             {
                 var hook = hookAndMethod.Item1;
@@ -196,6 +204,7 @@ namespace ScubaDiver.API
             else
             {
                 Console.WriteLine($"[WARN] Diver tried to trigger a hook callback with unknown token value: {invokeRequest.Token}");
+                Unpin(invokeRequest);
 
                 // TODO: I'm not sure the usage of 'DiverError' here is good. It's sent from the Communicator's side
                 // to the Diver's side...

@@ -29,6 +29,7 @@ public partial class RemoteHookingManager
     /// <summary>Takes the calls that were recorded since the last time</summary>
     /// <param name="tokens">From <see cref="RecordCalls"/></param>
     /// <param name="waitMs">How long to wait for the first one</param>
+    /// <returns>Objects in the calls are pinned, like in <see cref="RemoteApp.ReadMembers(IEnumerable{RemoteObject}, IEnumerable{string}, bool)"/></returns>
     public PollCallsResponse ReadCalls(IEnumerable<int> tokens, int max = 1000, int waitMs = 0) =>
         _app.Communicator.Request<PollCallsResponse>("poll_calls", new PollCallsRequest { Tokens = tokens.ToList(), Max = max, WaitMs = waitMs });
 
