@@ -1,6 +1,5 @@
 ﻿using ScubaDiver.API.Utils;
 using System;
-using System.Runtime.Serialization;
 
 namespace ScubaDiver.API
 {
@@ -18,10 +17,7 @@ namespace ScubaDiver.API
         public string Assembly { get; set; }
         public ulong RemoteAddress { get; set; }
         public string EncodedObject { get; set; }
-        /// <summary>
-        /// The diver pinned the object for us, so the address stays valid until we let it go: with <see cref="Unpin"/>, or
-        /// when this instance is collected
-        /// </summary>
+        /// <summary>The diver pinned the object for us, and no RemoteObject took that pin over yet</summary>
         public bool IsPinned { get; set; }
         /// <summary>Number of items, for arrays and collections</summary>
         public int? Count { get; set; }
@@ -30,19 +26,6 @@ namespace ScubaDiver.API
         /// <summary>Set when a long string was cut. Holds the full length</summary>
         public int? FullLength { get; set; }
         public bool IsNull => IsRemoteAddress && RemoteAddress == 0;
-
-        private PinnedObject _pin;
-
-        [OnDeserialized]
-        private void OnReceived(StreamingContext _)
-        {
-            if (IsPinned && DiverCommunicator.Receiver != null)
-                _pin = new PinnedObject(DiverCommunicator.Receiver, RemoteAddress);
-        }
-
-        /// <summary>Lets the object go before this instance is collected. The address must not be used anymore</summary>
-        public void Unpin() => _pin?.Unpin();
-
 
         public static ObjectOrRemoteAddress FromObj(object o) =>
             new() { EncodedObject = PrimitivesEncoder.Encode(o), Type = o.GetType().FullName };
