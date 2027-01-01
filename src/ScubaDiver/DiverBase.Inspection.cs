@@ -32,11 +32,6 @@ namespace ScubaDiver
                 ProcessId = Process.GetCurrentProcess().Id,
                 Features = _responseBodyCreators.Keys.Select(k => k.TrimStart('/')).ToList()
             });
-            _responseBodyCreators["/release_all"] = _ =>
-            {
-                ReleaseAll();
-                return JsonConvert.SerializeObject(Ok);
-            };
             Handle<UnpinRequest>("/unpin_many", req =>
             {
                 foreach (ulong address in req.Addresses)
@@ -61,14 +56,7 @@ namespace ScubaDiver
 
         protected abstract string InspectionRuntimeName { get; }
         protected abstract bool Unpin(ulong address);
-        protected abstract void UnpinAll();
 
         #endregion
-
-        /// <summary>The client is done, or a new one starts and the previous one may have crashed</summary>
-        private void ReleaseAll()
-        {
-            UnpinAll();
-        }
     }
 }

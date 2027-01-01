@@ -191,9 +191,6 @@ namespace ScubaDiver.API
             }
         }
 
-        /// <summary>Makes the diver drop all that it keeps for its client. It has one client at a time</summary>
-        public void ReleaseAll() => Request<object>("release_all");
-
         /// <summary>Starts to listen for calls from the diver, at the address that our connection to it comes from</summary>
         private void OpenCallbacks()
         {
@@ -656,6 +653,7 @@ namespace ScubaDiver.API
 
         public void Dispose()
         {
+            UnpinQueued();
             _disposed = true;
             if (_httpClient != null)
             {

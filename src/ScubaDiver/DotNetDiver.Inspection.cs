@@ -19,7 +19,5 @@ namespace ScubaDiver
         protected override string InspectionRuntimeName => "managed";
 
         protected override bool Unpin(ulong address) => _freezer.Unpin(address);
-
-        protected override void UnpinAll() => _freezer.UnpinAll();
     }
 }
