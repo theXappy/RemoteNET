@@ -19,6 +19,8 @@ public class UnmanagedRemoteObject : RemoteObject
     private RemoteObjectRef _ref;
     /// <summary>Set for objects that came from a request about many: their type is only dumped when needed</summary>
     private readonly ObjectOrRemoteAddress _found;
+    /// <summary>The pin that the diver made when it found the object</summary>
+    private readonly PinnedObject _pin;
     /// <summary>The wrapper that our reference is from, if it isn't our own. That one unpins the object</summary>
     private UnmanagedRemoteObject _owner;
     private Type _type = null;
@@ -42,9 +44,11 @@ public class UnmanagedRemoteObject : RemoteObject
     internal UnmanagedRemoteObject(ObjectOrRemoteAddress found, RemoteApp remoteApp) : this((RemoteObjectRef)null, remoteApp)
     {
         _found = found;
+        _pin = new PinnedObject(remoteApp.Communicator, found.RemoteAddress);
+        found.IsPinned = false;
     }
 
-    public override void Release() => _found?.Unpin();
+    public override void Release() => _pin?.Unpin();
 
     public override Type GetRemoteType()
     {
