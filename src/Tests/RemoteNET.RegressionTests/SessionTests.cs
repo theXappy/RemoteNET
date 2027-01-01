@@ -47,11 +47,11 @@ namespace RemoteNET.RegressionTests
         protected static object? Plain(ObjectOrRemoteAddress value) => value.IsNull ? null : PrimitivesEncoder.Decode(value);
         protected static object? Plain(InvocationResults results) => Plain(results.ReturnedObjectOrAddress!);
 
-        protected static List<CallRecord> Collect(RemoteApp side, int count)
+        protected static List<CallRecord> Collect(RemoteApp side, int count, params int[] tokens)
         {
             List<CallRecord> calls = new();
             for (int i = 0; i < 20 && calls.Count < count; i++)
-                calls.AddRange(side.HookingManager.ReadCalls(waitMs: 200).Calls);
+                calls.AddRange(side.HookingManager.ReadCalls(tokens, waitMs: 200).Calls);
             return calls;
         }
 
@@ -107,12 +107,15 @@ namespace RemoteNET.RegressionTests
             new() { TypeFullName = $"{Ns}.{type}", MethodName = name, ParametersTypeFullNames = parameters.ToList() };
 
         [Test]
-        public void AnObjectNeedsOneUnpinForEachPin()
+        public async Task AnObjectNeedsOneUnpinForEachPin()
         {
             DiverCommunicator diver = Net.Communicator;
             CandidateObject product = Net.QueryInstances($"{Ns}.Product").First();
             ulong address = diver.DumpObject(product.Address, product.TypeFullName, pinObject: true, product.HashCode).PinnedAddress;
             Assert.That(diver.DumpObject(address, product.TypeFullName, pinObject: true).PinnedAddress, Is.EqualTo(address));
+
+            // Another client comes and goes
+            (await LocalTargetSession.ConnectAsync(Target.Process)).Dispose();
 
             Assert.That(diver.UnpinObject(address), Is.True);
             Assert.That(diver.UnpinObject(address), Is.True);
@@ -237,7 +240,7 @@ namespace RemoteNET.RegressionTests
             try
             {
                 Net.Invoke(service, "Restock", new object[] { "MS-002", 0 });
-                CallRecord call = Collect(Net, 1).Single();
+                CallRecord call = Collect(Net, 1, results[0].Token).Single();
                 Assert.That(call.Token, Is.EqualTo(results[0].Token));
                 Assert.That(Plain(call.Args[0]), Is.EqualTo("MS-002"));
                 Assert.That(call.Returned, Is.True);
@@ -251,13 +254,13 @@ namespace RemoteNET.RegressionTests
             }
             int[] twice = Enumerable.Range(0, 2).Select(_ => Net.HookingManager.RecordCalls(new ObserveRequest { Methods = { Method("ShopService", "FindProduct", "System.String") } }).Single().Token).ToArray();
             Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
-            List<CallRecord> both = Collect(Net, 2);
+            List<CallRecord> both = Collect(Net, 2, twice);
             Net.HookingManager.Remove(twice);
             Assert.That(both.Select(c => c.Token), Is.EquivalentTo(twice));
             Assert.That(both.Select(c => c.Returned && c.Depth == 0 && c.DurationUs >= 0), Is.All.True);
 
             Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
-            Assert.That(Net.HookingManager.ReadCalls(waitMs: 300).Calls, Is.Empty, "Unhooked methods must not be recorded");
+            Assert.That(Net.HookingManager.ReadCalls(twice, waitMs: 300).Calls, Is.Empty, "Unhooked methods must not be recorded");
         }
 
         [Test]

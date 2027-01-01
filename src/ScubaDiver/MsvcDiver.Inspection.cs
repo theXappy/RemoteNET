@@ -56,8 +56,6 @@ namespace ScubaDiver
 
         protected override bool Unpin(ulong address) => _freezer.Unpin(address);
 
-        protected override void UnpinAll() => _freezer.UnpinAll();
-
         #endregion
 
         private InvocationResults Call(InvocationRequest request)

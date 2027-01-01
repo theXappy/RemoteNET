@@ -53,14 +53,15 @@ namespace ScubaDiver
             public int Token;
             public string Method;
             public bool StackTraces;
+            /// <summary>Waiting to be read. Also the lock for the fields below</summary>
+            public readonly Queue<CallRecord> Calls = new();
+            public long Dropped;
+            public bool Removed;
         }
 
-        private readonly ConcurrentQueue<CallRecord> _calls = new();
-        private readonly ManualResetEventSlim _callsArrived = new(false);
-        private int _queuedCalls;
-        private long _droppedCalls;
         private long _callSequence;
         private readonly ConcurrentDictionary<int, List<Hook>> _hooks = new();
+        private readonly ConcurrentDictionary<int, Observer> _observers = new();
 
         private void AddInspectionCommands()
         {
@@ -73,11 +74,6 @@ namespace ScubaDiver
                 ProcessId = Process.GetCurrentProcess().Id,
                 Features = _responseBodyCreators.Keys.Select(k => k.TrimStart('/')).ToList()
             });
-            _responseBodyCreators["/release_all"] = _ =>
-            {
-                ReleaseAll();
-                return JsonConvert.SerializeObject(Ok);
-            };
             Handle<FindObjectsRequest>("/find_objects", FindObjects);
             Handle<UnpinRequest>("/unpin_many", req =>
             {
@@ -109,7 +105,6 @@ namespace ScubaDiver
         protected abstract string InspectionRuntimeName { get; }
         protected abstract FindObjectsResponse FindObjects(FindObjectsRequest request);
         protected abstract bool Unpin(ulong address);
-        protected abstract void UnpinAll();
         protected virtual ReadMembersResponse ReadMembers(ReadMembersRequest request) => throw NotForThisRuntime();
         protected virtual ReadItemsResponse ReadItems(ReadItemsRequest request) => throw NotForThisRuntime();
         /// <summary>Describes a value without running target code</summary>
@@ -121,16 +116,6 @@ namespace ScubaDiver
         private NotSupportedException NotForThisRuntime() => new($"Not supported on {InspectionRuntimeName} targets");
 
         #endregion
-
-        /// <summary>The client is done, or a new one starts and the previous one may have crashed</summary>
-        private void ReleaseAll()
-        {
-            RemoveHooks(_hooks.Keys.ToList());
-            while (_calls.TryDequeue(out _))
-                Interlocked.Decrement(ref _queuedCalls);
-            Interlocked.Exchange(ref _droppedCalls, 0);
-            UnpinAll();
-        }
 
         protected static T RunForClient<T>(Func<T> action)
         {
@@ -163,6 +148,7 @@ namespace ScubaDiver
                 {
                     List<Hook> hooks = new();
                     _hooks[observer.Token] = hooks;
+                    _observers[observer.Token] = observer;
                     if (CanHookReturn(method))
                     {
                         // The return is hooked first: a call that starts in between is then only missed, rather than
@@ -208,7 +194,7 @@ namespace ScubaDiver
 
         private object Unhook(TokensRequest request)
         {
-            RemoveHooks(request.Tokens.Count > 0 ? request.Tokens : _hooks.Keys.ToList());
+            RemoveHooks(request.Tokens);
             return Ok;
         }
 
@@ -230,7 +216,21 @@ namespace ScubaDiver
                     }
                     Unpin(hook.Instance);
                 }
+                if (_observers.TryRemove(token, out Observer observer))
+                    DropUnread(observer);
             }
+        }
+
+        private void DropUnread(Observer observer)
+        {
+            List<CallRecord> unread;
+            lock (observer.Calls)
+            {
+                observer.Removed = true;
+                unread = observer.Calls.ToList();
+                observer.Calls.Clear();
+            }
+            unread.ForEach(UnpinObjectsOf);
         }
 
         /// <remarks>Runs on the target's thread. It must never throw into the target's code.</remarks>
@@ -264,7 +264,7 @@ namespace ScubaDiver
                 if (returnIsHooked)
                     open.Add(new OpenCall { Observer = observer, Record = record, Call = number, StartTimestamp = Stopwatch.GetTimestamp() });
                 else
-                    Enqueue(record);
+                    Enqueue(observer, record);
             }
             catch (Exception ex)
             {
@@ -296,7 +296,7 @@ namespace ScubaDiver
                 {
                     if (_openCalls[i].Call == call.Call)
                         continue;
-                    Enqueue(_openCalls[i].Record);
+                    Enqueue(_openCalls[i].Observer, _openCalls[i].Record);
                     _openCalls.RemoveAt(i);
                 }
                 _openCalls.RemoveAt(index);
@@ -304,7 +304,7 @@ namespace ScubaDiver
                 call.Record.DurationUs = (now - call.StartTimestamp) * 1_000_000.0 / Stopwatch.Frequency;
                 call.Record.Returned = true;
                 call.Record.Result = Describe(result);
-                Enqueue(call.Record);
+                Enqueue(observer, call.Record);
             }
             catch (Exception ex)
             {
@@ -317,20 +317,28 @@ namespace ScubaDiver
             return true;
         }
 
-        private void Enqueue(CallRecord record)
+        private void Enqueue(Observer observer, CallRecord record)
         {
-            if (Interlocked.Increment(ref _queuedCalls) > MaxQueuedCalls)
+            CallRecord dropped = null;
+            lock (observer.Calls)
             {
-                // The oldest calls go first
-                if (_calls.TryDequeue(out CallRecord oldest))
+                if (observer.Removed)
                 {
-                    Interlocked.Decrement(ref _queuedCalls);
-                    UnpinObjectsOf(oldest);
+                    dropped = record;
                 }
-                Interlocked.Increment(ref _droppedCalls);
+                else
+                {
+                    if (observer.Calls.Count >= MaxQueuedCalls)
+                    {
+                        // The oldest calls go first
+                        dropped = observer.Calls.Dequeue();
+                        observer.Dropped++;
+                    }
+                    observer.Calls.Enqueue(record);
+                }
             }
-            _calls.Enqueue(record);
-            _callsArrived.Set();
+            if (dropped != null)
+                UnpinObjectsOf(dropped);
         }
 
         /// <summary>The client never gets this record, so it can't unpin them</summary>
@@ -346,21 +354,41 @@ namespace ScubaDiver
 
         private PollCallsResponse PollCalls(PollCallsRequest request)
         {
-            if (_calls.IsEmpty && request.WaitMs > 0)
+            List<Observer> observers = new();
+            foreach (int token in request.Tokens)
             {
-                _callsArrived.Reset();
-                if (_calls.IsEmpty)
-                    _callsArrived.Wait(Math.Min(request.WaitMs, 5000));
+                if (_observers.TryGetValue(token, out Observer observer))
+                    observers.Add(observer);
             }
 
+            Stopwatch waited = Stopwatch.StartNew();
+            while (waited.ElapsedMilliseconds < Math.Min(request.WaitMs, 5000) && observers.All(o => o.Calls.Count == 0))
+                Thread.Sleep(10);
+
             PollCallsResponse response = new();
-            while (response.Calls.Count < request.Max && _calls.TryDequeue(out CallRecord record))
-            {
-                Interlocked.Decrement(ref _queuedCalls);
+            while (response.Calls.Count < request.Max && TakeOldest(observers) is { } record)
                 response.Calls.Add(record);
-            }
-            response.Dropped = Interlocked.Read(ref _droppedCalls);
+            response.Dropped = observers.Sum(o => o.Dropped);
             return response;
+        }
+
+        private static CallRecord TakeOldest(List<Observer> observers)
+        {
+            Observer oldest = null;
+            long sequence = long.MaxValue;
+            foreach (Observer observer in observers)
+            {
+                lock (observer.Calls)
+                {
+                    if (observer.Calls.Count == 0 || observer.Calls.Peek().Sequence >= sequence)
+                        continue;
+                    (oldest, sequence) = (observer, observer.Calls.Peek().Sequence);
+                }
+            }
+            if (oldest == null)
+                return null;
+            lock (oldest.Calls)
+                return oldest.Calls.Count > 0 ? oldest.Calls.Dequeue() : null;
         }
 
         #endregion

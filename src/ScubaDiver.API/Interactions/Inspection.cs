@@ -121,12 +121,12 @@ namespace ScubaDiver.API.Interactions
 
     public class TokensRequest
     {
-        /// <summary>Empty means all</summary>
         public List<int> Tokens { get; set; } = new();
     }
 
     public class PollCallsRequest
     {
+        public List<int> Tokens { get; set; } = new();
         public int Max { get; set; } = 1000;
         /// <summary>How long to wait for the first call</summary>
         public int WaitMs { get; set; }
@@ -154,7 +154,7 @@ namespace ScubaDiver.API.Interactions
     public class PollCallsResponse
     {
         public List<CallRecord> Calls { get; set; } = new();
-        /// <summary>Calls lost since we connected, because they came faster than they were read</summary>
+        /// <summary>Calls of these recordings that were lost, because they came faster than they were read</summary>
         public long Dropped { get; set; }
     }
 }
