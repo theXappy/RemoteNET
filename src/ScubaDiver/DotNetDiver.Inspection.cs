@@ -9,6 +9,7 @@ using System.Threading;
 using Microsoft.Diagnostics.Runtime;
 using ScubaDiver.API;
 using ScubaDiver.API.Interactions;
+using ScubaDiver.API.Interactions.Object;
 using ScubaDiver.API.Utils;
 using ScubaDiver.Hooking;
 
@@ -133,14 +134,54 @@ namespace ScubaDiver
             return info;
         }
 
-        private object ToObject(ObjectOrRemoteAddress info)
+        /// <param name="wanted">The type the value will be used as. Null if it doesn't matter</param>
+        private object ToObject(ObjectOrRemoteAddress info, Type wanted)
         {
             if (info == null || info.IsNull)
+            {
+                if (wanted is { IsValueType: true } && Nullable.GetUnderlyingType(wanted) == null)
+                    throw new InvalidCastException($"null can't be used as {wanted.FullName}");
                 return null;
-            if (!_freezer.TryGetPinnedObject(info.RemoteAddress, out object value))
+            }
+
+            object value;
+            if (info.IsType)
+                value = Resolve(info);
+            else if (!info.IsRemoteAddress)
+                value = ParsePrimitive(info, wanted == null ? null : Nullable.GetUnderlyingType(wanted) ?? wanted);
+            else if (!_freezer.TryGetPinnedObject(info.RemoteAddress, out value))
                 throw new InvalidOperationException($"No pinned object at 0x{info.RemoteAddress:X}. It was already released");
+
+            if (wanted != null && !wanted.IsInstanceOfType(value))
+                throw new InvalidCastException($"{value.GetType().FullName} can't be used as {wanted.FullName}");
             return value;
         }
+
+        private object ParsePrimitive(ObjectOrRemoteAddress info, Type wanted)
+        {
+            if (wanted is { IsEnum: true })
+                return Enum.Parse(wanted, info.EncodedObject.Trim('"'), ignoreCase: true);
+
+            Type type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(info.Type)).FirstOrDefault(t => t != null)
+                        ?? Resolve(info);
+            if (type.IsEnum)
+                return Enum.Parse(type, info.EncodedObject, ignoreCase: true);
+
+            object value = PrimitivesEncoder.Decode(info.EncodedObject, type);
+            if (wanted == null || wanted.IsInstanceOfType(value))
+                return value;
+            if (wanted == typeof(IntPtr))
+                return new IntPtr(Convert.ToInt64(value, CultureInfo.InvariantCulture));
+            if (wanted == typeof(UIntPtr))
+                return new UIntPtr(Convert.ToUInt64(value, CultureInfo.InvariantCulture));
+            // Not silently rounding: 1.5 must not become 2
+            if (value is double or float or decimal && IsWholeNumber(wanted) &&
+                Convert.ToDecimal(value, CultureInfo.InvariantCulture) % 1 != 0)
+                throw new InvalidCastException($"{info.EncodedObject} is not a whole number");
+            return Convert.ChangeType(value, wanted, CultureInfo.InvariantCulture);
+        }
+
+        private static bool IsWholeNumber(Type type) => Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.UInt64;
 
         private Type Resolve(ObjectOrRemoteAddress info)
         {
@@ -153,7 +194,7 @@ namespace ScubaDiver
         {
             if (info.IsType)
                 return (null, Resolve(info));
-            object instance = ToObject(info) ?? throw new NullReferenceException("The target object is null");
+            object instance = ToObject(info, null) ?? throw new NullReferenceException("The target object is null");
             return (instance, instance.GetType());
         }
 
@@ -287,9 +328,23 @@ namespace ScubaDiver
             return result;
         }
 
+        private InvocationResults SetMember(FieldSetRequest request)
+        {
+            (object instance, Type type) = ToTarget(request.Target);
+            Member member = FindMember(type, request.FieldName);
+            object value = ToObject(request.Value, member.Type);
+            if (member.Property?.SetMethod != null)
+                member.Property.SetValue(instance, value, null);
+            else if (member.Field != null)
+                member.Field.SetValue(instance, value);
+            else
+                throw new InvalidOperationException($"{request.FieldName} can't be written");
+            return new InvocationResults { VoidReturnType = true };
+        }
+
         protected override ReadItemsResponse ReadItems(ReadItemsRequest request)
         {
-            object target = ToObject(request.Target);
+            object target = ToObject(request.Target, null);
             if (target is not IEnumerable items)
                 throw new InvalidOperationException($"{target?.GetType().FullName ?? "null"} is not a collection");
 
@@ -329,6 +384,149 @@ namespace ScubaDiver
             while (ex is TargetInvocationException && ex.InnerException != null)
                 ex = ex.InnerException;
             return ex.Message == GetterNotRun ? GetterNotRun : $"{ex.GetType().Name}: {ex.Message}";
+        }
+
+        #endregion
+
+        #region Calls
+
+        private InvocationResults Call(InvocationRequest request)
+        {
+            (object instance, Type type) = ToTarget(request.Target);
+            (MethodBase method, object[] args) = ChooseOverload(type, instance == null, request);
+
+            Func<object> call = () =>
+            {
+                HarmonyWrapper.Instance.AllowFrameworkThreadToTrigger(Thread.CurrentThread.ManagedThreadId);
+                try
+                {
+                    return method is ConstructorInfo constructor ? constructor.Invoke(args) : method.Invoke(instance, args);
+                }
+                finally
+                {
+                    HarmonyWrapper.Instance.UnregisterFrameworkThread(Thread.CurrentThread.ManagedThreadId);
+                }
+            };
+            object result = request.OnUiThread
+                ? RunOnUiThread(instance, call)
+                : call();
+
+            if (method is MethodInfo info && info.ReturnType == typeof(void))
+                return new InvocationResults { VoidReturnType = true };
+            return new InvocationResults { ReturnedObjectOrAddress = Describe(result) };
+        }
+
+        private (MethodBase Method, object[] Args) ChooseOverload(Type type, bool isStatic, InvocationRequest request)
+        {
+            List<MethodBase> sameName = new();
+            if (request.MethodName == ".ctor")
+            {
+                sameName.AddRange(type.GetConstructors(Declared).Where(c => !c.IsStatic));
+            }
+            else
+            {
+                for (Type level = type; level != null; level = level.BaseType)
+                    sameName.AddRange(level.GetMethods(Declared).Where(m => m.Name == request.MethodName && m.IsStatic == isStatic));
+            }
+            if (sameName.Count == 0)
+                throw new MissingMethodException($"{type.FullName} has no {(isStatic ? "static " : "")}method named '{request.MethodName}'");
+
+            (MethodBase Method, object[] Args, int Score)? best = null;
+            string problem = null;
+            foreach (MethodBase candidate in sameName)
+            {
+                ParameterInfo[] parameters = candidate.GetParameters();
+                if (request.ParameterTypes != null &&
+                    !parameters.Select(p => p.ParameterType).Zip(request.ParameterTypes, (t, name) => t.FullName == name || t.Name == name).All(ok => ok))
+                    continue;
+                if (request.ParameterTypes != null && request.ParameterTypes.Count != parameters.Length)
+                    continue;
+                if (request.Parameters.Count > parameters.Length || parameters.Skip(request.Parameters.Count).Any(p => !p.HasDefaultValue))
+                {
+                    problem ??= $"it takes {parameters.Length} arguments, not {request.Parameters.Count}";
+                    continue;
+                }
+                if (candidate.ContainsGenericParameters)
+                {
+                    problem ??= "calling generic methods is not supported here";
+                    continue;
+                }
+
+                try
+                {
+                    object[] args = new object[parameters.Length];
+                    int score = 0;
+                    for (int i = 0; i < args.Length; i++)
+                    {
+                        if (i >= request.Parameters.Count)
+                        {
+                            args[i] = parameters[i].DefaultValue;
+                            continue;
+                        }
+                        Type wanted = parameters[i].ParameterType.IsByRef ? parameters[i].ParameterType.GetElementType() : parameters[i].ParameterType;
+                        args[i] = ToObject(request.Parameters[i], wanted);
+                        score += request.Parameters[i].Type == wanted.FullName ? 3 : wanted == typeof(object) ? 0 : 1;
+                    }
+                    // The first (most derived) method wins a tie: that's the override
+                    if (best == null || score > best.Value.Score)
+                        best = (candidate, args, score);
+                }
+                catch (Exception ex)
+                {
+                    problem = ex.GetBaseException().Message;
+                }
+            }
+
+            if (best == null)
+            {
+                string overloads = string.Join("; ", sameName.Select(m =>
+                    $"{m.Name}({string.Join(", ", m.GetParameters().Select(p => $"{p.ParameterType.Name} {p.Name}"))})").Distinct());
+                throw new MissingMethodException($"Can't call {request.MethodName}: {problem ?? "no overload has these parameter types"}. Overloads: {overloads}");
+            }
+            return (best.Value.Method, best.Value.Args);
+        }
+
+        /// <summary>WPF and WinForms objects can only be used from the thread that created them</summary>
+        private static object RunOnUiThread(object instance, Func<object> action)
+        {
+            object dispatcher = instance?.GetType().GetProperty("Dispatcher")?.GetValue(instance, null);
+            if (dispatcher == null && instance?.GetType().GetMethod("BeginInvoke", new[] { typeof(Delegate) }) != null)
+                dispatcher = instance;
+            if (dispatcher == null)
+            {
+                Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+                object wpfApp = assemblies.FirstOrDefault(a => a.GetName().Name == "PresentationFramework")
+                    ?.GetType("System.Windows.Application")?.GetProperty("Current")?.GetValue(null, null);
+                dispatcher = wpfApp?.GetType().GetProperty("Dispatcher")?.GetValue(wpfApp, null);
+                if (dispatcher == null)
+                {
+                    IEnumerable forms = assemblies.FirstOrDefault(a => a.GetName().Name == "System.Windows.Forms")
+                        ?.GetType("System.Windows.Forms.Application")?.GetProperty("OpenForms")?.GetValue(null, null) as IEnumerable;
+                    dispatcher = forms?.Cast<object>().FirstOrDefault();
+                }
+            }
+            if (dispatcher == null)
+                throw new InvalidOperationException("The target has no UI thread that we know of (WPF or WinForms)");
+
+            // The exception is carried back by hand: WPF would otherwise report it to the application first
+            Exception error = null;
+            Func<object> guarded = () =>
+            {
+                try
+                {
+                    return action();
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                    return null;
+                }
+            };
+            MethodInfo invoke = dispatcher.GetType().GetMethod("Invoke", new[] { typeof(Delegate), typeof(object[]) });
+            object result = invoke.Invoke(dispatcher, new object[] { guarded, new object[0] });
+            if (error != null)
+                throw new TargetInvocationException(error);
+            return result;
         }
 
         #endregion

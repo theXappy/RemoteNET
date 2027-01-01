@@ -45,6 +45,7 @@ namespace RemoteNET.RegressionTests
         }
 
         protected static object? Plain(ObjectOrRemoteAddress value) => value.IsNull ? null : PrimitivesEncoder.Decode(value);
+        protected static object? Plain(InvocationResults results) => Plain(results.ReturnedObjectOrAddress!);
 
         [Test]
         public void KeepsTheDiverRunning()
@@ -91,6 +92,9 @@ namespace RemoteNET.RegressionTests
             return Plain(value.Value);
         }
 
+        private RemoteObject Call(RemoteObject target, string method, params object[] args) =>
+            Net.GetRemoteObject(Net.Invoke(target, method, args).ReturnedObjectOrAddress!);
+
         [Test]
         public void FindsObjectsAndCounts()
         {
@@ -99,6 +103,16 @@ namespace RemoteNET.RegressionTests
             Assert.That(total, Is.GreaterThanOrEqualTo(12));
             Assert.That(Net.CountInstances($"{Ns}.Customer"), Is.EqualTo(3));
             Assert.That(Net.CountInstances($"{Ns}.Order"), Is.EqualTo(2));
+        }
+
+        [Test]
+        public void FoundObjectsSurviveGarbageCollections()
+        {
+            RemoteObject mouse = Find("Product", "Sku", "MS-002");
+            for (int i = 0; i < 3; i++)
+                Net.InvokeStatic("System.GC", null, "Collect");
+            Assert.That(Read(mouse, "Title"), Is.EqualTo("Wireless Mouse"));
+            Assert.That(Find("Product", "Sku", "MS-002").RemoteToken, Is.EqualTo(mouse.RemoteToken));
         }
 
         [Test]
@@ -137,6 +151,64 @@ namespace RemoteNET.RegressionTests
             var page = Net.ReadItems(Net.GetRemoteObject(products), offset: 1, count: 2);
             Assert.That((page.Total, page.HasMore, page.Items.Count), Is.EqualTo(((int?)4, true, 2)));
             Assert.That(Read(Net.GetRemoteObject(page.Items[0]), "Sku"), Is.EqualTo("MS-002"));
+        }
+
+        [Test]
+        public void WritesMembersWithConversion()
+        {
+            RemoteObject cable = Find("Product", "Sku", "CB-004");
+            Net.SetMember(cable, "UnitPrice", 41);
+            Assert.That(Read(cable, "UnitPrice"), Is.EqualTo(41m));
+            Net.SetMember(cable, "UnitPrice", 39.90m);
+            Assert.That(() => Net.SetMember(cable, "Stock", 1.5), Throws.TypeOf<RemoteException>().With.Message.Contains("whole number"));
+
+            RemoteObject bob = Find("Customer", "Name", "Bob Levi");
+            Net.SetMember(bob, "Tier", "Silver");
+            Assert.That(Read(bob, "Tier"), Is.EqualTo("Silver"));
+            Net.SetMember(bob, "Tier", "Basic");
+        }
+
+        [TestCase("")]
+        [TestCase("a \"quoted\" word, \\ and a\nnew line")]
+        [TestCase("שלום 🎉")]
+        public void TextSurvivesTheRoundTrip(string text)
+        {
+            RemoteObject order = Find("Customer", "Name", "Carmel Mizrahi");
+            string before = (string)Read(order, "Email")!;
+            Net.SetMember(order, "Email", text);
+            Assert.That(Read(order, "Email"), Is.EqualTo(text));
+            Net.SetMember(order, "Email", before);
+        }
+
+        [Test]
+        public void CallsMethodsAndReportsTheirExceptions()
+        {
+            RemoteObject service = Net.GetRemoteObjects($"{Ns}.ShopService").Single();
+            RemoteObject product = Call(service, "FindProduct", "KB-001");
+            Assert.That(Plain(Net.Invoke(product, "IsInStock")), Is.EqualTo(true));
+
+            RemoteObject order = Net.GetRemoteObjects($"{Ns}.Order").First(o => Equals(Read(o, "OrderNumber"), 1001));
+            Assert.That(Plain(Net.Invoke(order, "Total", new object[] { 10 })), Is.EqualTo(548.01m));
+            Assert.That(() => Net.Invoke(order, "Total", new object[] { 200 }), Throws.TypeOf<RemoteException>().With.Message.Contains("discountPercent"));
+            Assert.That(() => Net.Invoke(order, "Total"), Throws.TypeOf<RemoteException>().With.Message.Contains("Overloads: Total(Decimal discountPercent)"));
+        }
+
+        [Test]
+        public void CreatesObjects()
+        {
+            RemoteObject created = Net.GetRemoteObject(Net.InvokeStatic($"{Ns}.Product", null, ".ctor", new object[] { "T-1", "Test", 5m, 7 }).ReturnedObjectOrAddress!);
+            Net.InvokeStatic("System.GC", null, "Collect");
+            Assert.That(Read(created, "Stock"), Is.EqualTo(7), "A result must stay alive while we use it");
+        }
+
+        [Test]
+        public void PinnedObjectsKeepTheirAddress()
+        {
+            RemoteObject mouse = Find("Product", "Sku", "MS-002");
+            ulong address = mouse.RemoteToken;
+            Net.InvokeStatic("System.GC", null, "Collect");
+            Assert.That(Find("Product", "Sku", "MS-002").RemoteToken, Is.EqualTo(address));
+            Assert.That(Session.Memory.Read(address, 64), Has.Some.Not.EqualTo(0));
         }
 
         private void CollectInTarget() => Net.GetRemoteType("System.GC").GetMethod("Collect", Type.EmptyTypes)!.Invoke(null, Array.Empty<object>());
@@ -186,6 +258,29 @@ namespace RemoteNET.RegressionTests
             MethodInfo equals = Net.GetRemoteType("System.Object").GetMethod("ReferenceEquals")!;
             Assert.That(equals.Invoke(null, new object[] { keyboard, KeyboardOf(Net.GetRemoteObjects($"{Ns}.Product")) }), Is.EqualTo(true));
             Assert.That(equals.Invoke(null, new object[] { keyboard, order }), Is.EqualTo(false));
+        }
+
+        [Test]
+        public void CollectedProxiesReleaseTheirObjects()
+        {
+            const string type = $"{Ns}.Product";
+            int before = Net.CountInstances(type);
+            CreateAndForget();
+            Assert.That(Net.CountInstances(type), Is.GreaterThanOrEqualTo(before + 50), "Pinned until their proxies are collected");
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Assert.That(() =>
+            {
+                Net.InvokeStatic("System.GC", null, "Collect");
+                return Net.CountInstances(type);
+            }, Is.LessThan(before + 10).After(10_000, 200));
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            void CreateAndForget()
+            {
+                for (int i = 0; i < 50; i++)
+                    Net.GetRemoteObject(Net.InvokeStatic(type, null, ".ctor", new object[] { "T-2", "Test", 5m, 7 }).ReturnedObjectOrAddress!);
+            }
         }
     }
 
