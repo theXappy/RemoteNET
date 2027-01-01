@@ -1,4 +1,6 @@
-﻿using System.Net.Sockets;
+﻿using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
 using ScubaDiver.API.Protocol.SimpleHttp;
 
 namespace Lifeboat
@@ -8,15 +10,17 @@ namespace Lifeboat
         public bool Alive { get; private set; }
         private TcpClient _client;
         private DiverConnection _diver;
+        private readonly Action<IPAddress> _listen;
 
         private object _writeLock;
         private Task _worker;
 
-        public ClientConnection(TcpClient client, DiverConnection diver)
+        public ClientConnection(TcpClient client, DiverConnection diver, Action<IPAddress> listen)
         {
             Alive = true;
             _client = client;
             _diver = diver;
+            _listen = listen;
 
             _writeLock = new object();
             _worker = Task.Run(Work);
@@ -33,6 +37,13 @@ namespace Lifeboat
                     if (req == null)
                     {
                         break;
+                    }
+
+                    if (req.Url == "/listen")
+                    {
+                        // The port is ours, not the diver's
+                        HandleResponse(Task.Run(() => Listen(req)));
+                        continue;
                     }
 
                     _diver.SendAsync(req).ContinueWith(HandleResponse);
@@ -61,6 +72,20 @@ namespace Lifeboat
 
             Alive = false;
             Console.WriteLine("[Client Worker] Finished");
+        }
+
+        private HttpResponseSummary Listen(HttpRequestSummary req)
+        {
+            string body = "{\"status\":\"OK\"}";
+            try
+            {
+                _listen(IPAddress.Parse(req.QueryString.Get("address")));
+            }
+            catch (Exception ex)
+            {
+                body = JsonSerializer.Serialize(new { error = ex.Message, stackTrace = "" });
+            }
+            return HttpResponseSummary.FromJson(HttpStatusCode.OK, body, new Dictionary<string, string> { ["requestId"] = req.RequestId });
         }
 
         private void HandleResponse(Task<HttpResponseSummary> task)
