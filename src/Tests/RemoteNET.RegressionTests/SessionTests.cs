@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using RemoteNET.Access;
 using RemoteNET.Internal.Extensions;
@@ -85,6 +86,26 @@ namespace RemoteNET.RegressionTests
             Assert.That(diver.UnpinObject(address), Is.True);
             Assert.That(diver.UnpinObject(address), Is.True);
             Assert.That(() => diver.UnpinObject(address), Throws.TypeOf<RemoteException>());
+        }
+
+        [Test]
+        public void ResultsAreUnpinnedWithTheirRemoteObjects()
+        {
+            DiverCommunicator diver = Net.Communicator;
+            ObjectOrRemoteAddress created = diver.CreateObject($"{Ns}.Product", new object[] { "T-9", "Test", 5m, 7 }.Select(ObjectOrRemoteAddress.FromObj).ToArray()).ReturnedObjectOrAddress!;
+            Assert.That(created.IsPinned, Is.True);
+            UseTwice();
+            Assert.That(created.IsPinned, Is.False, "Its RemoteObject took the pin over");
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Assert.That(() => diver.UnpinObject(created.RemoteAddress), Throws.TypeOf<RemoteException>(), "Nothing is left to unpin");
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            void UseTwice()
+            {
+                dynamic first = Net.GetRemoteObject(created).Dynamify(), second = Net.GetRemoteObject(created).Dynamify();
+                Assert.That((string)first.Sku, Is.EqualTo((string)second.Sku));
+            }
         }
     }
 

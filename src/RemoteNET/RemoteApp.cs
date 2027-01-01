@@ -66,8 +66,8 @@ public abstract class RemoteApp : IDisposable
     public virtual RemoteObject GetRemoteObject(ObjectOrRemoteAddress oora)
     {
         RemoteObject result = GetRemoteObject(oora.RemoteAddress, oora.Type);
-        // It can be what keeps the object pinned, until the result has its own pin
-        GC.KeepAlive(oora);
+        // The result has its own pin, so the one that came with the address isn't needed anymore
+        Communicator.Unpin(oora);
         return result;
     }
     public virtual RemoteObject GetRemoteObject(CandidateObject candidate) => GetRemoteObject(candidate.Address, candidate.TypeFullName, candidate.HashCode);

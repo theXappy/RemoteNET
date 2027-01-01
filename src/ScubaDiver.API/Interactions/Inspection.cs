@@ -12,9 +12,4 @@ namespace ScubaDiver.API.Interactions
         public int ProcessId { get; set; }
         public List<string> Features { get; set; }
     }
-
-    public class UnpinRequest
-    {
-        public List<ulong> Addresses { get; set; } = new();
-    }
 }

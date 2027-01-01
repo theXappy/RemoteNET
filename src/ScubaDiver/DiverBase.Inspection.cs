@@ -1,11 +1,9 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading;
 using ScubaDiver.API;
 using ScubaDiver.API.Interactions;
 using ScubaDiver.API.Interactions.Callbacks;
@@ -32,30 +30,11 @@ namespace ScubaDiver
                 ProcessId = Process.GetCurrentProcess().Id,
                 Features = _responseBodyCreators.Keys.Select(k => k.TrimStart('/')).ToList()
             });
-            Handle<UnpinRequest>("/unpin_many", req =>
-            {
-                foreach (ulong address in req.Addresses)
-                    Unpin(address);
-                return Ok;
-            });
-        }
-
-        private static readonly Dictionary<string, string> Ok = new() { ["status"] = "OK" };
-
-        private void Handle<TRequest>(string path, Func<TRequest, object> handler) where TRequest : class
-        {
-            _responseBodyCreators[path] = message =>
-            {
-                if (string.IsNullOrEmpty(message.Body))
-                    return QuickError("Missing body");
-                return JsonConvert.SerializeObject(handler(JsonConvert.DeserializeObject<TRequest>(message.Body)));
-            };
         }
 
         #region Differences between runtimes
 
         protected abstract string InspectionRuntimeName { get; }
-        protected abstract bool Unpin(ulong address);
 
         #endregion
     }

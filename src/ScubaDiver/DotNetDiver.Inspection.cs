@@ -17,7 +17,5 @@ namespace ScubaDiver
     public partial class DotNetDiver
     {
         protected override string InspectionRuntimeName => "managed";
-
-        protected override bool Unpin(ulong address) => _freezer.Unpin(address);
     }
 }
