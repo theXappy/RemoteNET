@@ -48,11 +48,11 @@ namespace RemoteNET.RegressionTests
         protected static object? Plain(InvocationResults results) => Plain(results.ReturnedObjectOrAddress!);
         protected static ObjectOrRemoteAddress V(object value) => ObjectOrRemoteAddress.FromObj(value);
 
-        protected static List<CallRecord> Collect(RemoteApp side, int count)
+        protected static List<CallRecord> Collect(RemoteApp side, int count, params int[] tokens)
         {
             List<CallRecord> calls = new();
             for (int i = 0; i < 20 && calls.Count < count; i++)
-                calls.AddRange(side.HookingManager.ReadCalls(waitMs: 200).Calls);
+                calls.AddRange(side.HookingManager.ReadCalls(tokens, waitMs: 200).Calls);
             return calls;
         }
 
@@ -108,12 +108,15 @@ namespace RemoteNET.RegressionTests
             new() { TypeFullName = $"{Ns}.{type}", MethodName = name, ParametersTypeFullNames = parameters.ToList() };
 
         [Test]
-        public void AnObjectNeedsOneUnpinForEachPin()
+        public async Task AnObjectNeedsOneUnpinForEachPin()
         {
             DiverCommunicator diver = Net.Communicator;
             CandidateObject product = Net.QueryInstances($"{Ns}.Product").First();
             ulong address = diver.DumpObject(product.Address, product.TypeFullName, pinObject: true, product.HashCode).PinnedAddress;
             Assert.That(diver.DumpObject(address, product.TypeFullName, pinObject: true).PinnedAddress, Is.EqualTo(address));
+
+            // Another client comes and goes
+            (await LocalTargetSession.ConnectAsync(Target.Process)).Dispose();
 
             Assert.That(diver.UnpinObject(address), Is.True);
             Assert.That(diver.UnpinObject(address), Is.True);
@@ -239,7 +242,7 @@ namespace RemoteNET.RegressionTests
             try
             {
                 Net.Invoke(service, "Restock", new object[] { "MS-002", 0 });
-                CallRecord call = Collect(Net, 1).Single();
+                CallRecord call = Collect(Net, 1, results[0].Token).Single();
                 Assert.That(call.Token, Is.EqualTo(results[0].Token));
                 Assert.That(Plain(call.Args[0]), Is.EqualTo("MS-002"));
                 Assert.That(call.Returned, Is.True);
@@ -253,13 +256,13 @@ namespace RemoteNET.RegressionTests
             }
             int[] twice = Enumerable.Range(0, 2).Select(_ => Net.HookingManager.RecordCalls(new ObserveRequest { Methods = { Method("ShopService", "FindProduct", "System.String") } }).Single().Token).ToArray();
             Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
-            List<CallRecord> both = Collect(Net, 2);
+            List<CallRecord> both = Collect(Net, 2, twice);
             Net.HookingManager.Remove(twice);
             Assert.That(both.Select(c => c.Token), Is.EquivalentTo(twice));
             Assert.That(both.Select(c => c.Returned && c.Depth == 0 && c.DurationUs >= 0), Is.All.True);
 
             Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
-            Assert.That(Net.HookingManager.ReadCalls(waitMs: 300).Calls, Is.Empty, "Unhooked methods must not be recorded");
+            Assert.That(Net.HookingManager.ReadCalls(twice, waitMs: 300).Calls, Is.Empty, "Unhooked methods must not be recorded");
         }
 
         [Test]
@@ -364,22 +367,30 @@ namespace RemoteNET.RegressionTests
         }
 
         [Test]
-        public async Task NothingIsLeftFromPreviousClients()
+        public async Task TwoClientsDontDisturbEachOther()
         {
-            AddRuleRequest outOfStock = new() { Method = Method("Product", "IsInStock"), Action = AddRuleRequest.Skip, Result = V(false) };
-            // Looked up each time: a new client also unpins the objects of the previous one
-            object? InStock() => Plain(Net.Invoke(Find("Product", "Sku", "CB-004"), "IsInStock"));
+            RemoteObject cable = Find("Product", "Sku", "CB-004"), service = Net.GetRemoteObjects($"{Ns}.ShopService").Single();
+            RemoteObject created = Net.GetRemoteObject(Net.InvokeStatic($"{Ns}.Product", null, ".ctor", new object[] { "T-2", "Test", 5m, 7 }).ReturnedObjectOrAddress!);
+            ObserveRequest findProduct = new() { Methods = { Method("ShopService", "FindProduct", "System.String") } };
+            int rule = Net.HookingManager.AddRule(new AddRuleRequest { Method = Method("Product", "IsInStock"), Action = AddRuleRequest.Skip, Result = V(false) });
+            int mine = Net.HookingManager.RecordCalls(findProduct).Single().Token;
 
-            // A client that never disposed anything, like one that crashed
-            Net.HookingManager.AddRule(outOfStock);
-            Assert.That(InStock(), Is.EqualTo(false));
-            LocalTargetSession next = await LocalTargetSession.ConnectAsync(Target.Process);
-            Assert.That(InStock(), Is.EqualTo(true));
+            LocalTargetSession other = await LocalTargetSession.ConnectAsync(Target.Process);
+            int theirs = other.Managed.HookingManager.RecordCalls(findProduct).Single().Token;
+            Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
+            Assert.That(Collect(other.Managed, 1, theirs).Single().Token, Is.EqualTo(theirs));
+            Assert.That(Collect(Net, 1, mine).Single().Token, Is.EqualTo(mine), "Reading takes only our own calls");
+            other.Managed.HookingManager.Remove(theirs);
+            other.Managed.GetRemoteObjects($"{Ns}.Product").First(p => p.RemoteToken == created.RemoteToken).Release();
+            other.Dispose();
 
-            next.Managed.HookingManager.AddRule(outOfStock);
-            Assert.That(InStock(), Is.EqualTo(false));
-            next.Dispose();
-            Assert.That(InStock(), Is.EqualTo(true));
+            CollectInTarget();
+            Assert.That(Read(created, "Stock"), Is.EqualTo(7), "Our objects stay pinned");
+            Assert.That(Plain(Net.Invoke(cable, "IsInStock")), Is.EqualTo(false), "Our rules stay");
+            Net.Invoke(service, "FindProduct", new object[] { "MS-002" });
+            Assert.That(Collect(Net, 1, mine), Has.Count.EqualTo(1), "Our recordings stay");
+            Net.HookingManager.Remove(rule, mine);
+            Assert.That(Plain(Net.Invoke(cable, "IsInStock")), Is.EqualTo(true));
         }
     }
 
@@ -463,7 +474,7 @@ namespace RemoteNET.RegressionTests
             int[] tokens = Enumerable.Range(0, 2).Select(_ => Native.HookingManager.RecordCalls(new ObserveRequest { Methods = { Method("Shop::Product", "GetStock") } }).Single().Token).ToArray();
             Native.Invoke(keyboard, "GetStock");
             Native.Invoke(keyboard, "GetStock");
-            List<CallRecord> calls = Collect(Native, 4);
+            List<CallRecord> calls = Collect(Native, 4, tokens);
             Native.HookingManager.Remove(tokens);
             Assert.That(calls.Select(c => c.Token), Is.EquivalentTo(tokens.Concat(tokens)));
             Assert.That(calls.Select(c => c.Returned), Is.All.True);
@@ -478,7 +489,7 @@ namespace RemoteNET.RegressionTests
             var result = Native.HookingManager.RecordCalls(new ObserveRequest { Methods = { Method("Shop::Product", "PriceFor") } }).Single();
             Assert.That(result.Error, Is.Null);
             Assert.That(Plain(Native.Invoke(keyboard, "PriceFor", new object[] { 3 })), Is.EqualTo(1049.70).Within(0.001), "A hook must not change the result");
-            CallRecord call = Collect(Native, 1).First();
+            CallRecord call = Collect(Native, 1, result.Token).First();
             Native.HookingManager.Remove(result.Token);
             Assert.That(call.This.RemoteAddress, Is.EqualTo(keyboard.RemoteToken));
             Assert.That(call.Returned, Is.True);
