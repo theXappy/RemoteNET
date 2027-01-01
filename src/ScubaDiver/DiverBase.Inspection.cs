@@ -32,11 +32,6 @@ namespace ScubaDiver
                 ProcessId = Process.GetCurrentProcess().Id,
                 Features = _responseBodyCreators.Keys.Select(k => k.TrimStart('/')).ToList()
             });
-            _responseBodyCreators["/release_all"] = _ =>
-            {
-                ReleaseAll();
-                return JsonConvert.SerializeObject(Ok);
-            };
             Handle<FindObjectsRequest>("/find_objects", FindObjects);
             Handle<UnpinRequest>("/unpin_many", req =>
             {
@@ -63,16 +58,9 @@ namespace ScubaDiver
         protected abstract string InspectionRuntimeName { get; }
         protected virtual FindObjectsResponse FindObjects(FindObjectsRequest request) => throw NotForThisRuntime();
         protected abstract bool Unpin(ulong address);
-        protected abstract void UnpinAll();
 
         private NotSupportedException NotForThisRuntime() => new($"Not supported on {InspectionRuntimeName} targets");
 
         #endregion
-
-        /// <summary>The client is done, or a new one starts and the previous one may have crashed</summary>
-        private void ReleaseAll()
-        {
-            UnpinAll();
-        }
     }
 }

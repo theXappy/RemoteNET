@@ -73,12 +73,15 @@ namespace RemoteNET.RegressionTests
         private ManagedRemoteApp Net => Session.Managed;
 
         [Test]
-        public void AnObjectNeedsOneUnpinForEachPin()
+        public async Task AnObjectNeedsOneUnpinForEachPin()
         {
             DiverCommunicator diver = Net.Communicator;
             CandidateObject product = Net.QueryInstances($"{Ns}.Product").First();
             ulong address = diver.DumpObject(product.Address, product.TypeFullName, pinObject: true, product.HashCode).PinnedAddress;
             Assert.That(diver.DumpObject(address, product.TypeFullName, pinObject: true).PinnedAddress, Is.EqualTo(address));
+
+            // Another client comes and goes
+            (await LocalTargetSession.ConnectAsync(Target.Process)).Dispose();
 
             Assert.That(diver.UnpinObject(address), Is.True);
             Assert.That(diver.UnpinObject(address), Is.True);
