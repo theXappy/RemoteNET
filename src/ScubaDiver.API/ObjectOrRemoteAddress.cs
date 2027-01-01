@@ -21,6 +21,8 @@ namespace ScubaDiver.API
         public bool IsPinned { get; set; }
         /// <summary>Number of items, for arrays and collections</summary>
         public int? Count { get; set; }
+        /// <summary>Native targets: the C++ type, when it says more than <see cref="Type"/> (like "int" for a raw register)</summary>
+        public string NativeType { get; set; }
         /// <summary>Set when a long string was cut. Holds the full length</summary>
         public int? FullLength { get; set; }
         public bool IsNull => IsRemoteAddress && RemoteAddress == 0;
