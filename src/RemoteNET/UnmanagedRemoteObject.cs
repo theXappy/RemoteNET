@@ -17,8 +17,6 @@ public class UnmanagedRemoteObject : RemoteObject
 
     private readonly RemoteApp _app;
     private RemoteObjectRef _ref;
-    /// <summary>The wrapper that our reference is from, if it isn't our own. That one unpins the object</summary>
-    private UnmanagedRemoteObject _owner;
     private Type _type = null;
 
     private readonly Dictionary<Delegate, DiverCommunicator.LocalEventCallback> _eventCallbacksAndProxies;
@@ -71,8 +69,6 @@ public class UnmanagedRemoteObject : RemoteObject
 
     ~UnmanagedRemoteObject()
     {
-        if (_owner != null)
-            return;
         try
         {
             _ref?.RemoteRelease();
@@ -92,8 +88,10 @@ public class UnmanagedRemoteObject : RemoteObject
     {
         TypeDump dumpType = _app.Communicator.DumpType(t.FullName, t.Assembly.GetName().Name);
 
-        RemoteObjectRef ror = new RemoteObjectRef(_ref.RemoteObjectInfo, dumpType, _ref.CreatingCommunicator);
-        return new UnmanagedRemoteObject(ror, _app) { _owner = this };
+        // Each wrapper unpins the object when it's collected, so the new one needs its own pin
+        ObjectDump pinned = _app.Communicator.DumpObject(RemoteToken, _ref.RemoteObjectInfo.Type, pinObject: true);
+        RemoteObjectRef ror = new RemoteObjectRef(pinned, dumpType, _ref.CreatingCommunicator);
+        return new UnmanagedRemoteObject(ror, _app);
     }
 
     /// <summary>
