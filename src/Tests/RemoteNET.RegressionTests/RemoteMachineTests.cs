@@ -10,6 +10,72 @@ using ScubaDiver.API.Hooking;
 
 namespace RemoteNET.RegressionTests
 {
+    /// <summary>A server on this computer, which clients can't tell from another one</summary>
+    internal sealed class ServerHere : IDisposable
+    {
+        private readonly MachineServer _server;
+        public string Key { get; } = ServerKey.Create();
+        public int Port => _server.Address.Port;
+        public RemoteMachine Machine { get; }
+
+        public ServerHere()
+        {
+            _server = new MachineServer(IPAddress.Loopback, 0, Key);
+            Machine = new RemoteMachine("127.0.0.1", Port, Key);
+        }
+
+        public void Dispose()
+        {
+            Machine.Dispose();
+            _server.Dispose();
+        }
+    }
+
+    [TestFixture, Category("Regression"), Category("Net10"), Category("Remote")]
+    public class RemoteMachineTests
+    {
+        private TargetProcess _target = null!;
+        private ServerHere _server = null!;
+
+        [OneTimeSetUp]
+        public void Start() => (_target, _server) = (TargetProcess.Launch("Net10Shop"), new ServerHere());
+
+        [OneTimeTearDown]
+        public void Stop()
+        {
+            _server?.Dispose();
+            _target?.Dispose();
+        }
+
+        [Test]
+        public void ListsTheSameAsTheLocalLister()
+        {
+            ProcessInfo here = LocalProcessLister.Instance.List().Single(p => p.Id == _target.Process.Id);
+            ProcessInfo there = _server.Machine.List().Single(p => p.Id == _target.Process.Id);
+            Assert.That(there, Is.EqualTo(here));
+            Assert.That(there.ParentId, Is.EqualTo(Environment.ProcessId));
+            // Tests of another checkout may have the same program running
+            if (_server.Machine.List().Count(p => p.Name == "Net10Shop") == 1)
+            {
+                Assert.That(_server.Machine.Find("net10sh").Id, Is.EqualTo(_target.Process.Id));
+                Assert.That(_server.Machine.Find("net10shop.exe").Id, Is.EqualTo(_target.Process.Id));
+            }
+            Assert.That(_server.Machine.Find(_target.Process.Id.ToString()).Name, Is.EqualTo("Net10Shop"));
+            Assert.That(() => _server.Machine.Find("no such program"), Throws.ArgumentException);
+            Assert.That(_server.Machine.Inspect(new[] { _target.Process.Id }).Single().Kind, Is.EqualTo(".NET 10"));
+        }
+
+        [Test]
+        public void WrongKeysAndWrongAddressesAreExplained()
+        {
+            Assert.That(() => new RemoteMachine("127.0.0.1", _server.Port, ServerKey.Create()),
+                Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.WrongKey));
+            Assert.That(() => new RemoteMachine("127.0.0.1", 1, _server.Key),
+                Throws.TypeOf<ConnectException>().With.Property("Problem").EqualTo(ConnectProblem.ServerUnreachable));
+            using RemoteMachine typed = new("127.0.0.1", _server.Port, _server.Key.ToLowerInvariant().Replace("-", " "));
+        }
+    }
+
     [TestFixture, Category("Regression"), Category("Msvc"), Category("Remote")]
     public class ProcessKindTests
     {
