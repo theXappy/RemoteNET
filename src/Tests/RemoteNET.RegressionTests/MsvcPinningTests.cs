@@ -93,12 +93,19 @@ namespace RemoteNET.RegressionTests
             CollectWrappers();
             AssertPins(0);
 
-            // A cast uses the pin of the original
+            // A cast has a pin of its own, so either wrapper can be collected first
             RemoteObject product = _app.GetRemoteObject(candidate);
             Use(() => product.Cast(_app.GetRemoteType("Shop::Entity", "MsvcShop.exe")));
             CollectWrappers();
             AssertPins(1);
-            GC.KeepAlive(product);
+
+            RemoteObject cast = CastAndForget();
+            CollectWrappers();
+            AssertPins(1);
+            GC.KeepAlive((product, cast));
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            RemoteObject CastAndForget() => _app.GetRemoteObject(candidate).Cast(_app.GetRemoteType("Shop::Entity", "MsvcShop.exe"));
         }
 
         [Test]
