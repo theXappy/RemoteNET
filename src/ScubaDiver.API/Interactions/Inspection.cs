@@ -79,4 +79,82 @@ namespace ScubaDiver.API.Interactions
         public bool HasMore { get; set; }
         public List<ObjectOrRemoteAddress> Items { get; set; } = new();
     }
+
+    /// <summary>A method to hook</summary>
+    public class ObserveTarget
+    {
+        public string TypeFullName { get; set; }
+        public string MethodName { get; set; }
+        /// <summary>Native targets only: exact mangled name</summary>
+        public string DecoratedName { get; set; }
+        public List<string> ParametersTypeFullNames { get; set; } = new();
+        public ObjectOrRemoteAddress Instance { get; set; }
+
+        public FunctionHookRequest ToHookRequest(string position, ulong instanceAddress) => new()
+        {
+            TypeFullName = TypeFullName,
+            MethodName = MethodName,
+            DecoratedName = DecoratedName,
+            ParametersTypeFullNames = ParametersTypeFullNames,
+            HookPosition = position,
+            InstanceAddress = instanceAddress,
+        };
+    }
+
+    public class ObserveRequest
+    {
+        public List<ObserveTarget> Methods { get; set; } = new();
+        public bool StackTraces { get; set; }
+    }
+
+    public class ObserveResult
+    {
+        public int Token { get; set; }
+        public string Error { get; set; }
+    }
+
+    public class ObserveResponse
+    {
+        /// <summary>One per requested method, in the same order</summary>
+        public List<ObserveResult> Results { get; set; } = new();
+    }
+
+    public class TokensRequest
+    {
+        public List<int> Tokens { get; set; } = new();
+    }
+
+    public class PollCallsRequest
+    {
+        public List<int> Tokens { get; set; } = new();
+        public int Max { get; set; } = 1000;
+        /// <summary>How long to wait for the first call</summary>
+        public int WaitMs { get; set; }
+    }
+
+    public class CallRecord
+    {
+        public int Token { get; set; }
+        public long Sequence { get; set; }
+        public long TimeUtcTicks { get; set; }
+        public int ThreadId { get; set; }
+        public int Depth { get; set; }
+        /// <summary>-1 when unknown</summary>
+        public double DurationUs { get; set; } = -1;
+        /// <summary>False when the call ended without returning (an exception), or can't be followed to its end</summary>
+        public bool Returned { get; set; }
+        /// <summary>One of our own requests caused this call</summary>
+        public bool ByClient { get; set; }
+        public ObjectOrRemoteAddress This { get; set; }
+        public List<ObjectOrRemoteAddress> Args { get; set; }
+        public ObjectOrRemoteAddress Result { get; set; }
+        public string StackTrace { get; set; }
+    }
+
+    public class PollCallsResponse
+    {
+        public List<CallRecord> Calls { get; set; } = new();
+        /// <summary>Calls of these recordings that were lost, because they came faster than they were read</summary>
+        public long Dropped { get; set; }
+    }
 }
