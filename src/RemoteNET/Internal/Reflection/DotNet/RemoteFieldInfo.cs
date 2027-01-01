@@ -128,7 +128,7 @@ namespace RemoteNET.Internal.Reflection.DotNet
                                                         $"The type was either mis-constructed or it's not a {nameof(RemoteType)} object");
                 }
 
-                App.Communicator.SetField(0, DeclaringType.FullName, Name, remoteNewValue);
+                App.Communicator.Unpin(App.Communicator.SetField(0, DeclaringType.FullName, Name, remoteNewValue).ReturnedObjectOrAddress);
                 return;
             }
 
@@ -137,7 +137,7 @@ namespace RemoteNET.Internal.Reflection.DotNet
             ro ??= (obj as DynamicRemoteObject)?.__ro as ManagedRemoteObject;
             if (ro != null)
             {
-                ro.SetField(Name, remoteNewValue);
+                App.Communicator.Unpin(ro.SetField(Name, remoteNewValue));
                 return;
             }
 

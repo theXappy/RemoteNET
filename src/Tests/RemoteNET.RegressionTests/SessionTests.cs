@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Reflection;
 using RemoteNET.Access;
@@ -138,9 +139,10 @@ namespace RemoteNET.RegressionTests
             ObjectOrRemoteAddress products = Net.ReadStaticMembers($"{Ns}.ShopState", members: new[] { "Products" }).Members[0].Value;
             ObjectOrRemoteAddress first = Net.ReadItems(Net.GetRemoteObject(products), count: 1).Items.Single();
             CollectInTarget();
-            Assert.That(Read(Net.GetRemoteObject(first), "Sku"), Is.EqualTo("KB-001"));
+            RemoteObject keyboard = Net.GetRemoteObject(first);
+            Assert.That(Read(keyboard, "Sku"), Is.EqualTo("KB-001"));
             Assert.That(Find("Product", "Sku", "KB-001").RemoteToken, Is.EqualTo(first.RemoteAddress));
-            GC.KeepAlive(first);
+            GC.KeepAlive(keyboard);
         }
 
         [Test]
@@ -181,7 +183,7 @@ namespace RemoteNET.RegressionTests
         {
             RemoteObject text = Net.GetRemoteObjects("System.String", limit: 5).First();
             Assert.That(text.TypeFullName, Is.EqualTo("System.String"));
-            Assert.That(text.ToOora().IsPinned, Is.True);
+            Assert.That(text.ToOora().IsRemoteAddress, Is.True);
         }
 
         [Test]
@@ -199,6 +201,27 @@ namespace RemoteNET.RegressionTests
             MethodInfo equals = Net.GetRemoteType("System.Object").GetMethod("ReferenceEquals")!;
             Assert.That(equals.Invoke(null, new object[] { keyboard, KeyboardOf(Net.GetRemoteObjects($"{Ns}.Product")) }), Is.EqualTo(true));
             Assert.That(equals.Invoke(null, new object[] { keyboard, order }), Is.EqualTo(false));
+        }
+
+        [Test]
+        public void ResultsAreUnpinnedWithTheirRemoteObjects()
+        {
+            DiverCommunicator diver = Net.Communicator;
+            ObjectOrRemoteAddress created = diver.CreateObject($"{Ns}.Product", new object[] { "T-9", "Test", 5m, 7 }.Select(ObjectOrRemoteAddress.FromObj).ToArray()).ReturnedObjectOrAddress!;
+            Assert.That(created.IsPinned, Is.True);
+            UseTwice();
+            Assert.That(created.IsPinned, Is.False, "Its RemoteObject took the pin over");
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Thread.Sleep(2000); // The diver is told about a second later
+            Assert.That(() => diver.UnpinObject(created.RemoteAddress), Throws.TypeOf<RemoteException>(), "Nothing is left to unpin");
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            void UseTwice()
+            {
+                dynamic first = Net.GetRemoteObject(created).Dynamify(), second = Net.GetRemoteObject(created).Dynamify();
+                Assert.That((string)first.Sku, Is.EqualTo((string)second.Sku));
+            }
         }
     }
 
